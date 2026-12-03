@@ -97,7 +97,7 @@ public sealed class IoTests : IDisposable
         ResultExporter.Export(P("out.xlsx"), a, b, cfg, res, new DateTime(2026, 12, 3, 9, 0, 0));
 
         using var wb = new XLWorkbook(P("out.xlsx"));
-        Assert.Equal(new[] { "サマリー", "全件", "相違", "Aのみ", "Bのみ", "要確認" }, wb.Worksheets.Select(w => w.Name).ToArray());
+        Assert.Equal(new[] { "サマリー", "全件", "相違", "Aのみ", "Bのみ", "要確認", "確認記録" }, wb.Worksheets.Select(w => w.Name).ToArray());
         var diff = wb.Worksheet("相違");
         Assert.Equal("K2", diff.Cell(2, 1).GetString());
         Assert.Equal(5m, diff.Cell(2, 4).GetValue<decimal>());   // 差分 B−A

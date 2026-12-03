@@ -11,6 +11,14 @@ public sealed class Table
     }
 
     public string Name { get; }
+    /// <summary>読み込み元のパス（集計表などの派生表では空）。</summary>
+    public string SourcePath { get; init; } = "";
+    /// <summary>読み込んだシート名（CSVは空）。</summary>
+    public string SheetName { get; init; } = "";
+    /// <summary>見出し行の位置（1始まり）。</summary>
+    public int HeaderRowNumber { get; init; } = 1;
+    /// <summary>各データ行の元ファイル上の行番号（1始まり）。派生表では空。</summary>
+    public IReadOnlyList<int> SourceRowNumbers { get; init; } = Array.Empty<int>();
     public IReadOnlyList<string> Headers { get; }
     public IReadOnlyList<string[]> Rows { get; }
 
