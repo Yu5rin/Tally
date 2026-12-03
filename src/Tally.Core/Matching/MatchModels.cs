@@ -4,6 +4,9 @@ public enum Verdict { Match, Diff, AOnly, BOnly, NeedsReview }
 
 public enum CompareMethod { Text, Number, Date }
 
+/// <summary>キーの一致方式。完全一致以外は、短い方が長い方に含まれるかで判定する。</summary>
+public enum KeyMatchMode { Exact, Prefix, Suffix, Contains }
+
 /// <summary>比較する列のペアと比較方法。</summary>
 public sealed class ColumnPair
 {
@@ -28,6 +31,10 @@ public sealed class MatchConfig
     public List<int> KeyColsA { get; set; } = new();
     public List<int> KeyColsB { get; set; } = new();
     public NormalizeOptions KeyNormalize { get; set; } = new();
+    /// <summary>キー列ごとの加工ステップ（列インデックス→ステップ）。</summary>
+    public Dictionary<int, List<KeyProcessing.KeyStep>> KeyStepsA { get; set; } = new();
+    public Dictionary<int, List<KeyProcessing.KeyStep>> KeyStepsB { get; set; } = new();
+    public KeyMatchMode KeyMode { get; set; } = KeyMatchMode.Exact;
     public List<ColumnPair> Pairs { get; set; } = new();
 }
 

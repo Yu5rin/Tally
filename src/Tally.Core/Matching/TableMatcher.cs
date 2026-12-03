@@ -1,4 +1,5 @@
 using System.Globalization;
+using Tally.Core.KeyProcessing;
 using Tally.Core.Models;
 
 namespace Tally.Core.Matching;
@@ -11,8 +12,8 @@ public static class TableMatcher
     public static MatchResult Match(Table a, Table b, MatchConfig cfg, CancellationToken ct = default)
     {
         Validate(cfg);
-        var keysA = BuildKeys(a, cfg.KeyColsA, cfg.KeyNormalize, ct);
-        var keysB = BuildKeys(b, cfg.KeyColsB, cfg.KeyNormalize, ct);
+        var keysA = BuildKeys(a, cfg.KeyColsA, cfg.KeyStepsA, cfg.KeyNormalize, ct);
+        var keysB = BuildKeys(b, cfg.KeyColsB, cfg.KeyStepsB, cfg.KeyNormalize, ct);
 
         var groupB = new Dictionary<string, List<int>>();
         for (var i = 0; i < keysB.Length; i++)
@@ -61,10 +62,19 @@ public static class TableMatcher
             });
         }
 
+        var reviewB = new Dictionary<int, string>();
+        if (cfg.KeyMode != KeyMatchMode.Exact)
+            ResolvePartial(a, b, cfg, keysA, keysB, groupA, usedB, result, reviewB, ct);
+
         for (var j = 0; j < b.Rows.Count; j++)
         {
             ct.ThrowIfCancellationRequested();
             if (usedB.Contains(j)) continue;
+            if (reviewB.TryGetValue(j, out var why))
+            {
+                result.Rows.Add(new RowResult { Verdict = Verdict.NeedsReview, Key = DisplayKey(b, cfg.KeyColsB, j), RowB = j, Reason = why });
+                continue;
+            }
             if (keysB[j] == null)
             {
                 result.Rows.Add(new RowResult { Verdict = Verdict.NeedsReview, RowB = j, Reason = "キーが空欄（B）" });
@@ -80,6 +90,78 @@ public static class TableMatcher
         return result;
     }
 
+    /// <summary>
+    /// 前方・後方・部分一致。完全一致で相手が見つからなかったA行について、候補のB行を探す。
+    /// 候補が1件で他のA行と競合しなければ確定し、複数・競合は自動で確定せず「要確認」にする。
+    /// </summary>
+    private static void ResolvePartial(Table a, Table b, MatchConfig cfg, string?[] keysA, string?[] keysB,
+        Dictionary<string, List<int>> groupA, HashSet<int> usedB, MatchResult result,
+        Dictionary<int, string> reviewB, CancellationToken ct)
+    {
+        var pool = new List<int>();
+        for (var j = 0; j < keysB.Length; j++)
+            if (keysB[j] != null && !usedB.Contains(j) && !groupA.ContainsKey(keysB[j]!)) pool.Add(j);
+        if (pool.Count == 0) return;
+
+        var cands = new Dictionary<int, List<int>>();   // 結果行のインデックス → 候補のB行
+        var claims = new Dictionary<int, int>();        // B行 → 候補にしたA行の数
+        for (var ri = 0; ri < result.Rows.Count; ri++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var rr = result.Rows[ri];
+            if (rr.Verdict != Verdict.AOnly) continue;
+            var ka = keysA[rr.RowA!.Value]!;
+            var list = pool.Where(j => IsPartialMatch(ka, keysB[j]!, cfg.KeyMode)).ToList();
+            if (list.Count == 0) continue;
+            cands[ri] = list;
+            foreach (var j in list) claims[j] = claims.GetValueOrDefault(j) + 1;
+        }
+
+        foreach (var (ri, list) in cands)
+        {
+            var rr = result.Rows[ri];
+            if (list.Count == 1 && claims[list[0]] == 1)
+            {
+                var j = list[0];
+                usedB.Add(j);
+                var diffs = ComparePairs(a, b, rr.RowA!.Value, j, cfg.Pairs);
+                result.Rows[ri] = new RowResult
+                {
+                    Verdict = diffs.Count == 0 ? Verdict.Match : Verdict.Diff,
+                    Key = rr.Key, RowA = rr.RowA, RowB = j, DiffPairs = diffs,
+                };
+            }
+            else
+            {
+                result.Rows[ri] = new RowResult
+                {
+                    Verdict = Verdict.NeedsReview, Key = rr.Key, RowA = rr.RowA,
+                    Reason = $"候補複数（{ModeLabel(cfg.KeyMode)}一致でBの候補{list.Count}件）",
+                };
+                foreach (var j in list) reviewB[j] = $"候補複数（{ModeLabel(cfg.KeyMode)}一致で複数のAと競合）";
+            }
+        }
+    }
+
+    private static string ModeLabel(KeyMatchMode m) => m switch
+    {
+        KeyMatchMode.Prefix => "前方", KeyMatchMode.Suffix => "後方", _ => "部分",
+    };
+
+    /// <summary>短い方が長い方の先頭／末尾／内部と一致するか。</summary>
+    public static bool IsPartialMatch(string x, string y, KeyMatchMode mode)
+    {
+        if (x.Length == 0 || y.Length == 0) return false;
+        var (shortS, longS) = x.Length <= y.Length ? (x, y) : (y, x);
+        return mode switch
+        {
+            KeyMatchMode.Prefix => longS.StartsWith(shortS, StringComparison.Ordinal),
+            KeyMatchMode.Suffix => longS.EndsWith(shortS, StringComparison.Ordinal),
+            KeyMatchMode.Contains => longS.Contains(shortS, StringComparison.Ordinal),
+            _ => x == y,
+        };
+    }
+
     private static void Validate(MatchConfig cfg)
     {
         if (cfg.KeyColsA.Count is < 1 or > MaxKeyColumns || cfg.KeyColsB.Count is < 1 or > MaxKeyColumns)
@@ -89,13 +171,13 @@ public static class TableMatcher
     }
 
     /// <summary>複合キーを連結した比較用キー。全列が空欄ならnull。</summary>
-    private static string?[] BuildKeys(Table t, List<int> cols, NormalizeOptions norm, CancellationToken ct)
+    private static string?[] BuildKeys(Table t, List<int> cols, Dictionary<int, List<KeyStep>> steps, NormalizeOptions norm, CancellationToken ct)
     {
         var keys = new string?[t.Rows.Count];
         for (var i = 0; i < keys.Length; i++)
         {
             ct.ThrowIfCancellationRequested();
-            var parts = cols.Select(c => Normalizer.Normalize(t.Cell(i, c), norm)).ToArray();
+            var parts = cols.Select(c => Normalizer.Normalize(KeyProcessor.Apply(t, i, c, steps.GetValueOrDefault(c)), norm)).ToArray();
             keys[i] = parts.All(p => p.Length == 0) ? null : string.Join("\u001F", parts);
         }
         return keys;
