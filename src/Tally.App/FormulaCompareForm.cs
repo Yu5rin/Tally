@@ -69,7 +69,7 @@ public sealed class FormulaCompareForm : Form
             _diffs = list; _old = o; _new = n;
             _grid.RowCount = 0; _grid.RowCount = list.Count; _grid.Invalidate();
             _export.Enabled = _colored.Enabled = list.Count > 0;
-            _summary.Text = list.Count == 0 ? "数式・値の違いは見つかりませんでした"
+            _summary.Text = list.Count == 0 ? "数式・値の差異は見つかりませんでした"
                 : $"{list.Count} 件: " + string.Join(" / ", list.GroupBy(d => d.Kind).Select(g => $"{FormulaComparer.KindLabel(g.Key)} {g.Count()}"));
         }
         catch (Exception ex)

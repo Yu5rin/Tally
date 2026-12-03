@@ -2,7 +2,7 @@ using Tally.Core.Folders;
 
 namespace Tally.App;
 
-/// <summary>フォルダ比較：新旧2つのフォルダをファイル単位で比べる。内容が違う文書は、ダブルクリックで文書比較を開く。</summary>
+/// <summary>フォルダ比較：新旧2つのフォルダをファイル単位で比べる。相違の文書は、ダブルクリックで文書比較を開く。</summary>
 public sealed class FolderCompareForm : Form
 {
     private static readonly HashSet<string> DocExt = new(StringComparer.OrdinalIgnoreCase) { ".docx", ".doc", ".pptx", ".ppt", ".pdf", ".txt", ".md" };
@@ -10,7 +10,7 @@ public sealed class FolderCompareForm : Form
     private readonly TextBox _pathA = new();
     private readonly TextBox _pathB = new();
     private readonly CheckBox _recursive = new() { Text = "サブフォルダを含める", Checked = true, AutoSize = true };
-    private readonly CheckBox _hideSame = new() { Text = "同一を隠す", AutoSize = true };
+    private readonly CheckBox _hideSame = new() { Text = "一致を隠す", AutoSize = true };
     private readonly Button _run = new() { Text = "比較を実行", AutoSize = true };
     private readonly Button _export = new() { Text = "Excelに出力", AutoSize = true, Enabled = false };
     private readonly Label _summary = new() { AutoSize = true, Text = "Aフォルダ（旧）とBフォルダ（新）を選んでください" };
@@ -69,7 +69,7 @@ public sealed class FolderCompareForm : Form
     private async Task RunAsync()
     {
         var a = FormKit.Clean(_pathA.Text); var b = FormKit.Clean(_pathB.Text); var rec = _recursive.Checked;
-        _run.Enabled = false; UseWaitCursor = true; _summary.Text = "比較中…（内容の同一確認に時間がかかることがあります）";
+        _run.Enabled = false; UseWaitCursor = true; _summary.Text = "比較中…（内容の確認に時間がかかることがあります）";
         try
         {
             var list = await Task.Run(() => FolderComparer.Compare(a, b, rec));
@@ -77,7 +77,7 @@ public sealed class FolderCompareForm : Form
             _all = list; _folderA = a; _folderB = b;
             Refresh_();
             _export.Enabled = true;
-            _summary.Text = $"{list.Count} ファイル: 同一 {Count(FolderVerdict.Same)} / 内容が違う {Count(FolderVerdict.Changed)} / Aのみ {Count(FolderVerdict.AOnly)} / Bのみ {Count(FolderVerdict.BOnly)}　（内容が違う文書は、ダブルクリックで文書比較）";
+            _summary.Text = $"{list.Count} ファイル: 一致 {Count(FolderVerdict.Same)} / 相違 {Count(FolderVerdict.Changed)} / Aのみ {Count(FolderVerdict.AOnly)} / Bのみ {Count(FolderVerdict.BOnly)}　（相違の文書は、ダブルクリックで文書比較）";
         }
         catch (Exception ex)
         {
