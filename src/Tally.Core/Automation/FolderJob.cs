@@ -82,6 +82,33 @@ public static class FolderJobRunner
     public static List<FolderJobEntry> ProcessOnce(FolderJobConfig cfg, string presetsDir, string logPath, DateTime? now = null, bool bypassBackoff = false) =>
         ProcessOnce(cfg, presetsDir, logPath, now, bypassBackoff, out _);
 
+    /// <summary>いま監視フォルダにある組の見込み。何も書き換えない（画面の表示用）。</summary>
+    /// <param name="Ready">次の確認で処理される組の数。</param>
+    /// <param name="Done">すでに処理した組の数（移動しない設定で、フォルダに残っているもの）。</param>
+    /// <param name="Waiting">エラーが続き、待ち時間のため見送る組の数。</param>
+    /// <param name="NextTry">待っている組のうち、いちばん早い再試行の時刻。</param>
+    /// <param name="Keys">処理される組のキー（先頭から。長いときは切る）。</param>
+    public sealed record PairPreview(int Ready, int Done, int Waiting, DateTime? NextTry, IReadOnlyList<string> Keys, bool FolderMissing);
+
+    public static PairPreview Preview(FolderJobConfig cfg, string logPath, DateTime? now = null)
+    {
+        var t = now ?? DateTime.Now;
+        if (!Directory.Exists(cfg.WatchFolder)) return new PairPreview(0, 0, 0, null, Array.Empty<string>(), true);
+        var statePath = logPath + ".processed";
+        var seen = File.Exists(statePath) ? SharedFile.ReadAllLines(statePath).ToHashSet() : new HashSet<string>();
+        var errors = ReadErrorState(ErrorStatePath(logPath, cfg.Name));
+        int ready = 0, done = 0, waiting = 0; DateTime? next = null; var keys = new List<string>();
+        foreach (var (key, a, b) in FindPairs(cfg))
+        {
+            string sig;
+            try { sig = Signature(a, b); } catch (IOException) { continue; }
+            if (seen.Contains(sig)) { done++; continue; }
+            if (errors.TryGetValue(sig, out var st) && st.NextTry > t) { waiting++; if (next == null || st.NextTry < next) next = st.NextTry; continue; }
+            ready++; if (keys.Count < 5) keys.Add(key);
+        }
+        return new PairPreview(ready, done, waiting, next, keys, false);
+    }
+
     /// <param name="waiting">待ち時間のため今回は見送ったエラーの組の数。常駐の通知が、待っている間もエラーを覚えておくために使う。</param>
     public static List<FolderJobEntry> ProcessOnce(FolderJobConfig cfg, string presetsDir, string logPath, DateTime? now, bool bypassBackoff, out int waiting)
     {

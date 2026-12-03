@@ -48,6 +48,13 @@ public static class TaskSchedulerClient
         var r = Run(Scheduling.QueryArgs(jobName));
         return r.ExitCode == 0 ? r.Output : null;
     }
+
+    /// <summary>登録済みなら、その時刻と頻度（例: 平日 07:00）。登録されているが読めないときは空文字。無ければ null。</summary>
+    public static string? QueryDescription(string jobName)
+    {
+        var r = Run(Scheduling.QueryXmlArgs(jobName));
+        return r.ExitCode != 0 ? null : Scheduling.DescribeXml(r.Output) ?? "";
+    }
 }
 
 /// <summary>Windows にログオンしたときの自動起動（HKCU の Run）。現在のユーザーだけに効き、管理者権限は要らない。</summary>
