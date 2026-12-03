@@ -10,7 +10,7 @@ public static class Normalizer
     private static readonly Regex Hyphens = new("[‐‑‒–—―−－ー]", RegexOptions.Compiled);
     private static readonly Regex LongVowelNearAscii = new("(?<=[A-Za-z0-9])ー|ー(?=[A-Za-z0-9])", RegexOptions.Compiled);
     private static readonly Regex Corp = new("\\(株\\)|\\(有\\)|\\(合\\)|株式会社|有限会社|合同会社|合資会社|合名会社", RegexOptions.Compiled);
-    private static readonly Regex DateYmd = new(@"^(\d{4})[/\-.年](\d{1,2})[/\-.月](\d{1,2})日?$", RegexOptions.Compiled);
+    private static readonly Regex DateYmd = new(@"^(\d{4})[/\-.年](\d{1,2})[/\-.月](\d{1,2})日?(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?$", RegexOptions.Compiled);
     private static readonly Regex DateJp = new(@"^([MTSHRmtshr]|明治|大正|昭和|平成|令和)\s*(\d{1,2}|元)[./\-年](\d{1,2})[./\-月](\d{1,2})日?$", RegexOptions.Compiled);
     private static readonly Regex NumberLike = new(@"^[+-]?\d+(\.\d+)?$", RegexOptions.Compiled);
 
@@ -24,7 +24,11 @@ public static class Normalizer
             s = s.Replace('（', '(').Replace('）', ')').Replace("㈱", "(株)").Replace("㈲", "(有)");
         if (o.UnifyHyphen) s = LongVowelNearAscii.Replace(s, "-").Replace("ー", "ー");
         if (o.UnifyHyphen) s = Hyphens.Replace(s, m => m.Value == "ー" ? m.Value : "-");
-        if (o.IgnoreCorporateForm) s = Corp.Replace(s, "");
+        if (o.IgnoreCorporateForm)
+        {
+            s = Corp.Replace(s, "");
+            if (o.TrimEdges) s = s.Trim().Trim('\u3000');
+        }
         if (o.RemoveInnerSpaces) s = s.Replace(" ", "").Replace("　", "");
         if (o.IgnoreCase) s = s.ToLowerInvariant();
         if (o.IgnoreHiraKata) s = ToKatakana(s);

@@ -113,3 +113,29 @@ public sealed class IoTests : IDisposable
             ResultExporter.DefaultFileName("計画.xlsx", "実績.csv", new DateTime(2026, 12, 3, 9, 0, 0)));
     }
 }
+
+public sealed class CsvEdgeTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("tally").FullName;
+    public void Dispose() => Directory.Delete(_dir, true);
+
+    [Fact]
+    public void 空行があっても見出し行の位置は物理行番号どおり()
+    {
+        var p = Path.Combine(_dir, "a.csv");
+        File.WriteAllText(p, "表題\n\n工番,数量\nK1,1\nK2,2\n");
+        var t = TableLoader.Load(p, new Tally.Core.Models.LoadOptions { HeaderRow = 3 });
+        Assert.Equal(new[] { "工番", "数量" }, t.Headers);
+        Assert.Equal(2, t.Rows.Count);
+    }
+
+    [Fact]
+    public void タブ区切りで金額にカンマがあってもタブと判定する()
+    {
+        var p = Path.Combine(_dir, "x.txt");
+        File.WriteAllText(p, "工番\t金額\nK1\t1,000,000\nK2\t2,000\n");
+        var t = TableLoader.Load(p);
+        Assert.Equal(new[] { "工番", "金額" }, t.Headers);
+        Assert.Equal("1,000,000", t.Cell(0, 1));
+    }
+}

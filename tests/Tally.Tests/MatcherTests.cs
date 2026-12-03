@@ -57,7 +57,7 @@ public class MatcherTests
         var a = T("a", new[] { "k", "数量" }, new[] { "K1", "1" }, new[] { "K1", "2" });
         var b = T("b", new[] { "k", "数量" }, new[] { "K1", "1" });
         var r = TableMatcher.Match(a, b, Cfg(0));
-        Assert.Equal(2, r.Count(Verdict.NeedsReview));
+        Assert.Equal(3, r.Count(Verdict.NeedsReview));   // A2行＋B1行（すべて表示）
         Assert.Equal(0, r.Count(Verdict.BOnly));
     }
 
@@ -106,4 +106,25 @@ public class MatcherTests
         Assert.Throws<ArgumentException>(() => TableMatcher.Match(t, t, new MatchConfig { KeyColsA = { 0, 0, 0, 0, 0, 0 }, KeyColsB = { 0, 0, 0, 0, 0, 0 } }));
         Assert.Throws<ArgumentException>(() => TableMatcher.Match(t, t, new MatchConfig { KeyColsA = { 0 }, KeyColsB = { 0, 0 } }));
     }
+}
+
+public class RegressionTests
+{
+    private static Table T(string[] h, params string[][] rows) => new("t", h, rows);
+
+    [Fact]
+    public void B側の重複行がすべて結果に出る()
+    {
+        var a = T(new[] { "k", "v" }, new[] { "K1", "1" });
+        var b = T(new[] { "k", "v" }, new[] { "K1", "1" }, new[] { "K1", "2" });
+        var r = TableMatcher.Match(a, b, new MatchConfig { KeyColsA = { 0 }, KeyColsB = { 0 } });
+        Assert.Equal(3, r.Rows.Count(x => x.Verdict == Verdict.NeedsReview));
+        Assert.Equal(2, r.Rows.Count(x => x.RowB != null));
+    }
+
+    [Fact] public void 法人格除去後の空白も取り除く() =>
+        Assert.Equal("山田製作所", Normalizer.Normalize("株式会社 山田製作所", new NormalizeOptions { IgnoreCorporateForm = true }));
+
+    [Fact] public void 時刻付き日付を日付として統一する() =>
+        Assert.Equal("2026-12-03", Normalizer.Normalize("2026/12/03 0:00:00", new NormalizeOptions()));
 }

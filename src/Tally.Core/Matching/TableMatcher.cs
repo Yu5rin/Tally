@@ -39,11 +39,9 @@ public static class TableMatcher
             if (aRows.Count > 1 || (hasB && bRows!.Count > 1))
             {
                 // キー重複は自動で確定せず、すべて要確認に回す
-                if (hasB) foreach (var r in bRows!) usedB.Add(r);
                 result.Rows.Add(new RowResult
                 {
                     Verdict = Verdict.NeedsReview, Key = display, RowA = i,
-                    RowB = hasB ? bRows![0] : null,
                     Reason = $"キー重複（A:{aRows.Count}件、B:{(hasB ? bRows!.Count : 0)}件）",
                 });
                 continue;
@@ -73,8 +71,10 @@ public static class TableMatcher
                 continue;
             }
             var dupB = groupB[keysB[j]!].Count;
-            result.Rows.Add(dupB > 1
-                ? new RowResult { Verdict = Verdict.NeedsReview, Key = DisplayKey(b, cfg.KeyColsB, j), RowB = j, Reason = $"キー重複（B:{dupB}件）" }
+            var dupA = groupA.TryGetValue(keysB[j]!, out var ga) ? ga.Count : 0;
+            // 重複キーのB行は、Aに相手がいても全行を要確認として出す（見落とし防止）
+            result.Rows.Add(dupB > 1 || dupA > 1
+                ? new RowResult { Verdict = Verdict.NeedsReview, Key = DisplayKey(b, cfg.KeyColsB, j), RowB = j, Reason = $"キー重複（A:{dupA}件、B:{dupB}件）" }
                 : new RowResult { Verdict = Verdict.BOnly, Key = DisplayKey(b, cfg.KeyColsB, j), RowB = j });
         }
         return result;

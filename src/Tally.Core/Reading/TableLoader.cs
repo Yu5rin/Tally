@@ -148,6 +148,7 @@ public static class TableLoader
             BadDataFound = null,
             MissingFieldFound = null,
             DetectColumnCountChanges = false,
+            IgnoreBlankLines = false,   // 空行を詰めると見出し行・最終行の位置がExcelとずれる
         };
         var rows = new List<string[]>();
         using var sr = new StringReader(text);
@@ -182,13 +183,17 @@ public static class TableLoader
     public static char DetectDelimiter(string text, string ext)
     {
         if (ext.Equals(".tsv", StringComparison.OrdinalIgnoreCase)) return '\t';
-        var sample = string.Join('\n', text.Split('\n').Take(20));
+        // 先頭行の区切り文字数を基準に、各行の列数が揃っている候補を選ぶ（金額のカンマ等で誤判定しない）
+        var lines = text.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Length > 0).Take(20).ToArray();
+        if (lines.Length == 0) return ',';
         var best = ',';
-        var bestCount = -1;
+        var bestScore = 0;
         foreach (var d in new[] { ',', '\t', ';' })
         {
-            var count = sample.Count(ch => ch == d);
-            if (count > bestCount) { best = d; bestCount = count; }
+            var head = lines[0].Count(ch => ch == d);
+            if (head == 0) continue;
+            var score = lines.Count(l => l.Count(ch => ch == d) == head);
+            if (score > bestScore) { best = d; bestScore = score; }
         }
         return best;
     }

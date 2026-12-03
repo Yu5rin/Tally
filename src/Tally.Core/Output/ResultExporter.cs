@@ -179,14 +179,18 @@ public static class ResultExporter
     {
         ws.Cell(1, 1).Value = "キー";
         ws.Cell(1, 2).Value = "理由";
+        ws.Cell(1, 3).Value = "A行";
+        ws.Cell(1, 4).Value = "B行";
         var row = 2;
         foreach (var rr in res.Rows.Where(r => r.Verdict == Verdict.NeedsReview))
         {
             ws.Cell(row, 1).Value = rr.Key;
             ws.Cell(row, 2).Value = rr.Reason;
+            if (rr.RowA is { } ra) ws.Cell(row, 3).Value = ra + 2;   // 見出しの次の行を2として、データ行番号で示す
+            if (rr.RowB is { } rb) ws.Cell(row, 4).Value = rb + 2;
             row++;
         }
-        Finish(ws, 2, row - 1);
+        Finish(ws, 4, row - 1);
     }
 
     /// <summary>見出し装飾・オートフィルター・ウィンドウ枠固定・列幅調整。</summary>
