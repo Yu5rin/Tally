@@ -159,6 +159,7 @@ public sealed class MainForm : Form
         var row = (int)_headerRow.Value;
         try
         {
+            var previousKeyB = _keyB.SelectedItem as string;
             var changedA = LoadSide(_pathA.Text, row, _keyA, ref _a, ref _loadedA, out var stampA);
             if (changedA) _stampA = stampA;
             var changedB = LoadSide(_pathB.Text, row, _keyB, ref _b, ref _loadedB, out _);
@@ -167,7 +168,7 @@ public sealed class MainForm : Form
             if (_a != null && _b != null)
             {
                 // B のキーは、読み直したときだけ、A のキーと同じ見出しに合わせる（選び直したキーは残す）
-                if (changedB || changedA && _keyB.SelectedIndex < 0)
+                if (changedB && (previousKeyB == null || _keyB.SelectedItem as string != previousKeyB) || changedA && _keyB.SelectedIndex < 0)
                 {
                     var i = _b.Headers.ToList().IndexOf(_a.Headers[Math.Max(0, _keyA.SelectedIndex)]);
                     if (i >= 0) _keyB.SelectedIndex = i;
@@ -318,6 +319,7 @@ public sealed class MainForm : Form
 
     private async Task RunAsync()
     {
+        TryLoad();   // 照合の前に、ファイルが変わっていれば読み直す（A を直したあとの「もう一度照合」で古い内容を使わない）
         if (_a == null || _b == null) return;
         _cts?.Cancel();
         _cts = new CancellationTokenSource();
