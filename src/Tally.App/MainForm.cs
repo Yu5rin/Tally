@@ -135,6 +135,11 @@ public sealed class MainForm : Form
         _grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = "rv", HeaderText = "確認済み", ReadOnly = true, Width = 70 });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "memo", HeaderText = "メモ", ReadOnly = true, Width = 200 });
         _grid.CellValuePushed += GridCellValuePushed;
+        // 履歴に中身を残さない一致の行（件数だけ保存）には、確認済み・メモを付けられない（付けても履歴の画面で見られないため）
+        _grid.CellBeginEdit += (_, e) =>
+        {
+            if (_result != null && e.RowIndex >= 0 && e.RowIndex < _result.Rows.Count && !HistoryStore.IsStored(_result.Rows[e.RowIndex])) e.Cancel = true;
+        };
         _grid.CurrentCellDirtyStateChanged += (_, _) => { if (_grid.IsCurrentCellDirty) _grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
         _detail.Columns.Add("c", "比較列");
         _detail.Columns.Add("a", "A の値");
