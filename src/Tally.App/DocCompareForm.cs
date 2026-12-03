@@ -35,7 +35,9 @@ public sealed class DocCompareForm : Form
     private bool _loading;
     private static readonly MarkupStyle MarkStyle = new();
 
-    public DocCompareForm()
+    /// <param name="oldPath">旧版（指定すると入力欄に入れ、すぐ比較する）</param>
+    /// <param name="newPath">新版</param>
+    public DocCompareForm(string? oldPath = null, string? newPath = null)
     {
         Text = "Tally - 文書比較";
         Width = 1200; Height = 800;
@@ -116,6 +118,11 @@ public sealed class DocCompareForm : Form
         Controls.Add(top);
 
         _run.Click += async (_, _) => await RunAsync();
+        if (!string.IsNullOrEmpty(oldPath) && !string.IsNullOrEmpty(newPath))
+        {
+            _pathOld.Text = oldPath; _pathNew.Text = newPath;
+            Shown += async (_, _) => await RunAsync();
+        }
         _prev.Click += (_, _) => Move(-1);
         _next.Click += (_, _) => Move(1);
         _reviewed.CheckedChanged += (_, _) =>

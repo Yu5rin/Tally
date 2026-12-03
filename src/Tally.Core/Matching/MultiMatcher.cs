@@ -42,3 +42,43 @@ public static class MultiMatcher
         return (rows, dups.ToList());
     }
 }
+
+/// <summary>3表以上の照合結果をExcelに出力する。全表で同じ値の行は「一致」、全表にあるが値が違う行は「相違」、欠けている行は「欠け」。</summary>
+public static class MultiExporter
+{
+    public static string Judge(MultiRow r) => r.AllEqual ? "一致" : r.AllPresent ? "相違" : "欠け";
+
+    public static void Export(string path, IReadOnlyList<string> sourceNames, IReadOnlyList<MultiRow> rows, IReadOnlyList<string> duplicateKeys)
+    {
+        using var wb = new ClosedXML.Excel.XLWorkbook();
+        var ws = wb.AddWorksheet("3表照合");
+        ws.Cell(1, 1).Value = "キー"; ws.Cell(1, 2).Value = "判定";
+        for (var i = 0; i < sourceNames.Count; i++) ws.Cell(1, 3 + i).Value = sourceNames[i];
+        ws.Row(1).Style.Font.Bold = true;
+        for (var r = 0; r < rows.Count; r++)
+        {
+            var row = rows[r]; var j = Judge(row);
+            // 先頭が = + - @ の値が数式として解釈されないよう、必ず文字列で書く
+            ws.Cell(r + 2, 1).Value = (ClosedXML.Excel.XLCellValue)row.Key; ws.Cell(r + 2, 1).Style.NumberFormat.Format = "@";
+            ws.Cell(r + 2, 2).Value = j;
+            for (var i = 0; i < row.Values.Length; i++)
+            {
+                var cell = ws.Cell(r + 2, 3 + i);
+                if (row.Values[i] is { } v) { cell.Value = (ClosedXML.Excel.XLCellValue)v; cell.Style.NumberFormat.Format = "@"; }
+                else { cell.Value = "（なし）"; cell.Style.Font.FontColor = ClosedXML.Excel.XLColor.Gray; }
+            }
+            if (j != "一致") ws.Range(r + 2, 1, r + 2, 2 + sourceNames.Count).Style.Fill.BackgroundColor = ClosedXML.Excel.XLColor.FromHtml(j == "相違" ? "#FFF2A8" : "#F8CBAD");
+        }
+        ws.SheetView.FreezeRows(1);
+        if (rows.Count > 0) ws.Range(1, 1, rows.Count + 1, 2 + sourceNames.Count).SetAutoFilter();
+        ws.Columns().AdjustToContents(1, Math.Min(rows.Count + 1, 500));
+        if (duplicateKeys.Count > 0)
+        {
+            var d = wb.AddWorksheet("重複キー");
+            d.Cell(1, 1).Value = "キーが重複していた値（最初の1件を使用）"; d.Cell(1, 1).Style.Font.Bold = true;
+            for (var i = 0; i < duplicateKeys.Count; i++) { d.Cell(i + 2, 1).Value = (ClosedXML.Excel.XLCellValue)duplicateKeys[i]; d.Cell(i + 2, 1).Style.NumberFormat.Format = "@"; }
+            d.Columns().AdjustToContents();
+        }
+        wb.SaveAs(path);
+    }
+}
