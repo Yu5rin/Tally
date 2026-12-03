@@ -1,0 +1,20 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  build-test:
+    # Tally.App（WinForms）をビルドするためWindowsで実行する
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: ビルド
+        run: dotnet build Tally.sln --configuration Release
+      - name: テスト
+        run: dotnet test tests/Tally.Tests --configuration Release --no-build
