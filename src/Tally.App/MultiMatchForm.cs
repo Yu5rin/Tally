@@ -73,10 +73,13 @@ public sealed class MultiMatchForm : Form
         _export.Click += (_, _) => Export();
     }
 
+    private readonly HashSet<string> _everAdded = new(StringComparer.OrdinalIgnoreCase);   // 一覧から外したファイルも、出力先の保護の対象にする
+
     private async void AddFiles(IEnumerable<string> files)
     {
         foreach (var f in files.Where(File.Exists))
         {
+            _everAdded.Add(f);
             // 見出しの先頭2列を、キー列・値列の初期値にする（後から変更できる）
             string key = "", val = "";
             try
@@ -145,7 +148,7 @@ public sealed class MultiMatchForm : Form
 
     private void Export()
     {
-        var protect = _sources.Rows.Cast<DataGridViewRow>().Select(r => r.Cells[0].Value?.ToString() ?? "");
+        var protect = _sources.Rows.Cast<DataGridViewRow>().Select(r => r.Cells[0].Value?.ToString() ?? "").Concat(_everAdded);
         var dest = FormKit.SaveAs(this, "Excel|*.xlsx", $"3表照合_{DateTime.Now:yyyyMMdd_HHmm}.xlsx", protect);
         if (dest == null) return;
         try { MultiExporter.Export(dest, _names, _all, _dups); FormKit.OfferOpen(this, dest); }
