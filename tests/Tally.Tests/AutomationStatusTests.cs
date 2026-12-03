@@ -69,5 +69,12 @@ public sealed class AutomationStatusTests : IDisposable
     public void スケジュールの時刻と頻度は_XMLから読める(string xml, string expected) => Assert.Equal(expected, Scheduling.DescribeXml(xml));
 
     [Fact]
+    public void UTC表記のスケジュールは_この_PC_の時刻に直す()
+    {
+        var expected = new DateTimeOffset(2026, 12, 3, 22, 0, 0, TimeSpan.Zero).ToLocalTime().ToString("HH:mm");
+        Assert.Equal("毎日 " + expected, Scheduling.DescribeXml("<StartBoundary>2026-12-03T22:00:00Z</StartBoundary><ScheduleByDay />"));
+    }
+
+    [Fact]
     public void スケジュールのXMLが読めなければ_nullを返す() => Assert.Null(Scheduling.DescribeXml("<Task />"));
 }
