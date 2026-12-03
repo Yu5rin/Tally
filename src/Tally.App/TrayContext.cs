@@ -12,6 +12,7 @@ internal sealed class TrayContext : ApplicationContext
     private AutomationForm? _form;
     private string? _openOnClick;
     private bool _running;
+    private readonly HashSet<string> _notifiedErrors = new();   // 直らないエラーを30秒ごとに知らせ続けないため
 
     public TrayContext()
     {
@@ -56,6 +57,10 @@ internal sealed class TrayContext : ApplicationContext
         {
             var results = await Task.Run(() => JobCycle.RunOnce(AppPaths.Registry(), AppPaths.Presets));
             var notes = results.Select(JobCycle.Decide).Where(n => n != null).Select(n => n!).ToList();
+            // 前回と同じエラーは、直るまで繰り返し知らせない（直ったら、また起きたときに知らせる）
+            var errorTexts = notes.Where(n => n.Level == NotificationLevel.Error).Select(n => n.Title + "|" + n.Text).ToHashSet();
+            notes = notes.Where(n => n.Level != NotificationLevel.Error || !_notifiedErrors.Contains(n.Title + "|" + n.Text)).ToList();
+            _notifiedErrors.IntersectWith(errorTexts); _notifiedErrors.UnionWith(errorTexts);
             if (notes.Count > 0) Notify(notes);
             _status.Text = $"最終確認 {DateTime.Now:HH:mm:ss}（{results.Count}件のジョブ）";
         }

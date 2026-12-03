@@ -110,20 +110,33 @@ public sealed class AutomationForm : Form
     {
         if (Current is not { } j) return;
         var oldName = j.Config.Name;
-        using var f = new JobEditForm(j.Config);
+        // 登録済み（または確認中）のスケジュールは古い名前を指したまま残るため、名前は変えさせない
+        var locked = !_scheduled.TryGetValue(oldName, out var isReg) || isReg;
+        using var f = new JobEditForm(j.Config, locked);
         if (f.ShowDialog(this) != DialogResult.OK) return;
-        if (f.Result != null && f.Result.Name != oldName && _scheduled.TryGetValue(oldName, out var s) && s)
-            FormKit.Warn(this, $"ジョブ名を変えたため、タスクスケジューラの登録「{oldName}」は古い名前のままです。「スケジュール解除」で古い登録を消し、新しい名前で登録し直してください。", "スケジュール登録について");
         _ = ReloadAsync();
     }
 
-    private void Delete()
+    private async void Delete()
     {
         if (Current is not { } j) return;
-        var sched = _scheduled.TryGetValue(j.Config.Name, out var s) && s ? "\n\nタスクスケジューラの登録は消えません。先に「スケジュール解除」をしてください。" : "";
-        if (MessageBox.Show(this, $"ジョブ「{j.Config.Name}」の設定を削除します。入力・結果のファイルは消しません。{sched}", "削除の確認", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
-        try { AppPaths.Registry().Delete(j.Config.Name); } catch (Exception ex) { FormKit.Warn(this, ex.Message, "削除できませんでした"); }
-        _ = ReloadAsync();
+        var name = j.Config.Name;
+        if (!_scheduled.TryGetValue(name, out var reg)) { FormKit.Warn(this, "スケジュール登録の状況を確認中です。少し待ってからもう一度お試しください。"); return; }
+        var sched = reg ? "\n\nタスクスケジューラの登録も解除します。" : "";
+        if (MessageBox.Show(this, $"ジョブ「{name}」の設定を削除します。入力・結果のファイルは消しません。{sched}", "削除の確認", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+        _busy = true; UpdateButtons();
+        try
+        {
+            if (reg)
+            {
+                var r = await Task.Run(() => TaskSchedulerClient.Delete(name));
+                if (IsDisposed) return;
+                if (r.ExitCode != 0) { FormKit.Warn(this, "タスクスケジューラの登録を解除できなかったため、削除を中止しました。\n" + r.Output, "削除できませんでした"); return; }
+            }
+            AppPaths.Registry().Delete(name);
+        }
+        catch (Exception ex) { if (!IsDisposed) FormKit.Warn(this, ex.Message, "削除できませんでした"); }
+        finally { _busy = false; if (!IsDisposed) { UpdateButtons(); await ReloadAsync(); } }
     }
 
     private void Toggle()
@@ -209,7 +222,14 @@ public sealed class AutomationForm : Form
     private void LoadAutoState()
     {
         _loadingAuto = true;
-        try { _auto.Checked = AutoStartRegistry.IsEnabled(); } catch { _auto.Checked = false; }
+        try
+        {
+            var reg = AutoStartRegistry.Get();
+            _auto.Checked = reg == AutoStart.Command(AppPaths.Exe);
+            // Tally を別の場所へ移したあとは、登録先が古いままになる
+            if (reg != null && !_auto.Checked) _info.Text = "自動起動の登録先が、いまの Tally の場所と異なります。チェックを入れ直すと、いまの場所で登録し直します。";
+        }
+        catch { _auto.Checked = false; }
         _loadingAuto = false;
     }
 

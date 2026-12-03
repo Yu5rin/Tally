@@ -10,14 +10,25 @@ public static class TaskSchedulerClient
 {
     public sealed record Result(int ExitCode, string Output);
 
+    /// <summary>schtasks の出力は OEM コードページ（日本語 Windows では 932）。.NET 8 では登録しないと使えないため、ここで登録する。</summary>
+    private static Encoding OemEncoding()
+    {
+        try
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            return Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
+        }
+        catch { return Encoding.UTF8; }
+    }
+
     public static Result Run(string[] args)
     {
         var psi = new ProcessStartInfo("schtasks.exe")
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage),
-            StandardErrorEncoding = Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage),
         };
+        var enc = OemEncoding();
+        psi.StandardOutputEncoding = enc; psi.StandardErrorEncoding = enc;
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("schtasks.exe を起動できませんでした。");
         var err = p.StandardError.ReadToEndAsync();
@@ -44,10 +55,11 @@ public static class AutoStartRegistry
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
-    public static bool IsEnabled()
+    /// <summary>登録されている内容（無ければ null）。</summary>
+    public static string? Get()
     {
         using var k = Registry.CurrentUser.OpenSubKey(RunKey);
-        return k?.GetValue(AutoStart.ValueName) is string;
+        return k?.GetValue(AutoStart.ValueName) as string;
     }
 
     public static void Enable(string exePath)

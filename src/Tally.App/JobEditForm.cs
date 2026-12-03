@@ -16,7 +16,7 @@ public sealed class JobEditForm : Form
 
     public FolderJobConfig? Result { get; private set; }
 
-    public JobEditForm(FolderJobConfig? existing)
+    public JobEditForm(FolderJobConfig? existing, bool lockName = false)
     {
         _previousName = existing?.Name;
         Text = existing == null ? "ジョブの追加" : "ジョブの編集";
@@ -29,6 +29,7 @@ public sealed class JobEditForm : Form
         foreach (var t in new[] { _watch, _out, _done }) FormKit.EnableDrop(t);
 
         var c = existing ?? new FolderJobConfig();
+        if (lockName) { _name.ReadOnly = true; _name.BackColor = SystemColors.Control; }
         _name.Text = c.Name; _watch.Text = c.WatchFolder; _patA.Text = c.PatternA; _patB.Text = c.PatternB;
         _preset.Text = c.PresetName; _out.Text = c.OutputFolder; _done.Text = c.ProcessedFolder;
         _notify.SelectedIndex = (int)c.Notify; _warn.Value = Math.Max(0, c.WarnAtCount); _enabled.Checked = c.Enabled;
@@ -44,7 +45,7 @@ public sealed class JobEditForm : Form
             p.Controls.Add(box);
             p.Controls.Add(extra ?? new Label());
         }
-        Row("ジョブ名", _name);
+        Row("ジョブ名", _name, lockName ? new Label { Text = "スケジュール登録中は変えられません", AutoSize = true, ForeColor = SystemColors.GrayText } : null);
         Row("監視フォルダ", _watch, FormKit.BrowseButton(_watch, "", true));
         Row("Aのファイル名", _patA);
         Row("Bのファイル名", _patB);
