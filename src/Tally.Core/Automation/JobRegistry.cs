@@ -66,7 +66,7 @@ public sealed class JobRegistry
     private static bool SameDir(string x, string y) =>
         Path.GetFullPath(x).TrimEnd('/', '\\').Equals(Path.GetFullPath(y).TrimEnd('/', '\\'), StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>保存する。同じファイル名（記号を置き換えると同じになる別名を含む）の別ジョブがあれば拒否する。途中で止まっても壊れたJSONを残さないよう、書き終えてから置き換える。</summary>
+    /// <summary>保存する。previousName は編集中の既存ジョブの名前（新規なら null で、同名があれば拒否する）。同じファイル名（記号を置き換えると同じになる別名を含む）の別ジョブがあれば拒否する。途中で止まっても壊れたJSONを残さないよう、書き終えてから置き換える。</summary>
     public string Save(FolderJobConfig cfg, string? previousName = null)
     {
         var errors = Validate(cfg);
@@ -75,7 +75,7 @@ public sealed class JobRegistry
         var path = FilePathFor(cfg.Name);
         var (jobs, _) = List();
         var clash = jobs.FirstOrDefault(j => j.FilePath.Equals(path, StringComparison.OrdinalIgnoreCase));
-        if (clash != null && !string.Equals(clash.Config.Name, previousName ?? cfg.Name, StringComparison.Ordinal))
+        if (clash != null && (previousName == null || !string.Equals(clash.Config.Name, previousName, StringComparison.Ordinal)))
             throw new InvalidOperationException($"同じ名前（または記号を置き換えると同じになる名前）のジョブ「{clash.Config.Name}」があります。");
         System.IO.Directory.CreateDirectory(Directory);
         WriteAtomic(cfg, path);
