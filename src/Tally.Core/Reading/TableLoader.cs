@@ -54,7 +54,7 @@ public static class TableLoader
     /// <summary>Excelのシート名一覧。</summary>
     public static IReadOnlyList<string> GetSheetNames(string path)
     {
-        ReadExcel(path, new LoadOptions(), out var names);
+        ReadExcel(path, new LoadOptions(), out var names, namesOnly: true);
         return names;
     }
 
@@ -92,7 +92,7 @@ public static class TableLoader
         return new Table(name, headers, body) { SourceRowNumbers = numbers };
     }
 
-    private static List<string[]> ReadExcel(string path, LoadOptions o, out List<string> sheetNames)
+    private static List<string[]> ReadExcel(string path, LoadOptions o, out List<string> sheetNames, bool namesOnly = false)
     {
         sheetNames = new List<string>();
         using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -102,7 +102,7 @@ public static class TableLoader
         do
         {
             sheetNames.Add(reader.Name);
-            if (found) continue;
+            if (found || namesOnly) continue;   // シート名だけ欲しいときは、行を読まない（大きなファイルで待たせない）
             if (o.SheetName != null && reader.Name != o.SheetName) continue;
             found = true;
             while (reader.Read())
