@@ -10,6 +10,11 @@ public sealed class AppSettings
     /// <summary>「この版は通知しない」を選んだ版。これより新しい版が出たときだけ再び通知する。</summary>
     public string SkippedVersion { get; set; } = "";
 
+    /// <summary>照合を実行するたびに、結果を履歴（history フォルダのSQLite）へ保存する。</summary>
+    public bool SaveHistory { get; set; } = true;
+    /// <summary>履歴を残す日数。これより古い履歴は起動時に削除する（0 なら削除しない）。</summary>
+    public int HistoryRetentionDays { get; set; } = 90;
+
     public static AppSettings Load(string path)
     {
         try { return File.Exists(path) ? JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path, Encoding.UTF8)) ?? new() : new(); }

@@ -1,3 +1,4 @@
+using Tally.Core.History;
 using Tally.Core.KeyProcessing;
 using Tally.Core.Matching;
 using Tally.Core.Models;
@@ -21,12 +22,13 @@ public sealed class MainForm : Form
     private readonly NumericUpDown _headerRow = new() { Minimum = 1, Maximum = 1000, Value = 1 };
     private readonly Button _run = new() { Text = "照合を実行", AutoSize = true, Enabled = false };
     private readonly Button _export = new() { Text = "Excelに出力", AutoSize = true, Enabled = false };
+    private readonly Button _merge = new() { Text = "マージ出力…", AutoSize = true, Enabled = false };
     private readonly Button _savePreset = new() { Text = "プリセット保存", AutoSize = true };
     private readonly Button _loadPreset = new() { Text = "プリセット読込", AutoSize = true };
     private readonly Label _summary = new() { AutoSize = true, Text = "A・Bのファイルを選んでください（ドラッグ＆ドロップ可）" };
     private readonly DataGridView _grid = new()
     {
-        Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+        Dock = DockStyle.Fill, ReadOnly = false, AllowUserToAddRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
         VirtualMode = true, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells,
     };
     private readonly DataGridView _detail = new()
@@ -36,6 +38,14 @@ public sealed class MainForm : Form
     };
 
     private Table? _a, _b;
+    /// <summary>結果を出したときの表。ファイルを読み直しても、結果・詳細・出力・マージは、結果と同じ表を使う。</summary>
+    private Table? _ranA, _ranB;
+    private (DateTime, long)? _stampA, _ranStampA;   // A のファイルの更新日時と大きさ（読み込み時／照合時）
+
+    private static (DateTime, long)? Stamp(string path)
+    {
+        try { var f = new FileInfo(path); return f.Exists ? (f.LastWriteTimeUtc, f.Length) : null; } catch { return null; }
+    }
     private MatchConfig? _cfg;
     private MatchResult? _result;
     private CancellationTokenSource? _cts;
@@ -43,6 +53,10 @@ public sealed class MainForm : Form
     private readonly PresetStore _presets = new(Path.Combine(AppContext.BaseDirectory, "presets"));
 
     private readonly UpdateController _update;
+    private HistoryStore? _history;
+    private RunReviews? _reviews;
+    private string _presetName = "";
+    private static string HistoryPath => Path.Combine(AppContext.BaseDirectory, "history", "history.db");
 
     public MainForm()
     {
@@ -77,6 +91,7 @@ public sealed class MainForm : Form
         bar.Controls.Add(_headerRow);
         bar.Controls.Add(_run);
         bar.Controls.Add(_export);
+        bar.Controls.Add(_merge);
         bar.Controls.Add(_savePreset);
         bar.Controls.Add(_loadPreset);
         bar.Controls.Add(_summary);
@@ -87,7 +102,8 @@ public sealed class MainForm : Form
         Controls.Add(bar);
         Controls.Add(top);
         BuildMenu();
-        Shown += async (_, _) => await _update.CheckOnStartupAsync();
+        Shown += async (_, _) => { _ = PurgeHistoryAsync(); await _update.CheckOnStartupAsync(); };
+        FormClosed += (_, _) => _history?.Dispose();
 
         foreach (var tb in new[] { _pathA, _pathB })
         {
@@ -103,6 +119,7 @@ public sealed class MainForm : Form
         _headerRow.ValueChanged += (_, _) => TryLoad();
         _run.Click += async (_, _) => await RunAsync();
         _export.Click += (_, _) => Export();
+        _merge.Click += (_, _) => OpenMerge();
         _preview.Click += (_, _) => ShowPreview();
         _savePreset.Click += (_, _) => SavePreset();
         _loadPreset.Click += (_, _) => LoadPreset();
@@ -112,6 +129,12 @@ public sealed class MainForm : Form
         _grid.Columns.Add("v", "判定");
         _grid.Columns.Add("k", "キー");
         _grid.Columns.Add("d", "相違列／理由");
+        foreach (DataGridViewColumn c in _grid.Columns) c.ReadOnly = true;
+        // 確認済み・メモ（履歴に保存した結果だけ編集できる）
+        _grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = "rv", HeaderText = "確認済み", ReadOnly = true, Width = 70 });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "memo", HeaderText = "メモ", ReadOnly = true, Width = 200 });
+        _grid.CellValuePushed += GridCellValuePushed;
+        _grid.CurrentCellDirtyStateChanged += (_, _) => { if (_grid.IsCurrentCellDirty) _grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
         _detail.Columns.Add("c", "比較列");
         _detail.Columns.Add("a", "A の値");
         _detail.Columns.Add("b", "B の値");
@@ -132,11 +155,11 @@ public sealed class MainForm : Form
 
     private void TryLoad()
     {
-        _run.Enabled = false; _export.Enabled = false;
+        _run.Enabled = false; _export.Enabled = false; _merge.Enabled = false;
         try
         {
             var opt = new LoadOptions { HeaderRow = (int)_headerRow.Value };
-            if (File.Exists(_pathA.Text)) { _a = TableLoader.Load(_pathA.Text, opt); Fill(_keyA, _a); }
+            if (File.Exists(_pathA.Text)) { _stampA = Stamp(_pathA.Text); _a = TableLoader.Load(_pathA.Text, opt); Fill(_keyA, _a); }
             if (File.Exists(_pathB.Text)) { _b = TableLoader.Load(_pathB.Text, opt); Fill(_keyB, _b); }
             if (_a != null && _b != null)
             {
@@ -226,6 +249,7 @@ public sealed class MainForm : Form
             Tool("文書比較(&D)…", () => new DocCompareForm()),
             Tool("フォルダ比較(&F)…", () => new FolderCompareForm()),
             Tool("数式比較(&M)…", () => new FormulaCompareForm()),
+            Tool("履歴(&H)…", () => new HistoryForm(HistoryPath)),
             new ToolStripSeparator(),
             Tool("単体チェック(&C)…", () => new CheckForm()),
             Tool("3表以上の照合(&3)…", () => new MultiMatchForm()),
@@ -263,7 +287,7 @@ public sealed class MainForm : Form
         if (_a == null || _b == null) return;
         _cts?.Cancel();
         _cts = new CancellationTokenSource();
-        var a = _a; var b = _b;
+        var a = _a; var b = _b; var stampA = _stampA;
         MatchConfig cfg;
         try { cfg = BuildConfig(a, b); }
         catch (Exception ex) { _summary.Text = "設定エラー: " + ex.Message; return; }
@@ -272,19 +296,88 @@ public sealed class MainForm : Form
         try
         {
             var ct = _cts.Token;
-            _result = await Task.Run(() => TableMatcher.Match(a, b, cfg, ct), ct);
-            _cfg = cfg;
+            var res = await Task.Run(() => TableMatcher.Match(a, b, cfg, ct), ct);
+            if (IsDisposed) return;
+            // 入力途中のメモが、新しい結果の別のキーに書かれないよう、先に編集を取り消し、確認記録との結びつきを外す
+            _grid.CancelEdit(); _reviews = null;
+            _result = res;
+            _cfg = cfg; _ranA = a; _ranB = b; _ranStampA = stampA;
+            SetReviewColumns(false);
             _grid.RowCount = 0;
             _grid.RowCount = _result.Rows.Count;
             _grid.Invalidate();
             _summary.Text = $"一致 {_result.Count(Verdict.Match)} / 相違 {_result.Count(Verdict.Diff)} / Aのみ {_result.Count(Verdict.AOnly)} / Bのみ {_result.Count(Verdict.BOnly)} / 要確認 {_result.Count(Verdict.NeedsReview)}";
             _export.Enabled = true;
+            _merge.Enabled = true;
+            await SaveHistoryAsync(a, b, cfg, _result);
         }
         catch (Exception ex)
         {
             _summary.Text = "照合に失敗: " + ex.Message;
         }
         finally { _run.Enabled = true; }
+    }
+
+    private void SetReviewColumns(bool editable)
+    {
+        _grid.Columns["rv"]!.ReadOnly = !editable;
+        _grid.Columns["memo"]!.ReadOnly = !editable;
+    }
+
+    /// <summary>結果を履歴に保存し、確認済み・メモを付けられるようにする。保存できなくても照合結果の表示と出力は使える。</summary>
+    private async Task SaveHistoryAsync(Table a, Table b, MatchConfig cfg, MatchResult res)
+    {
+        if (!_update.Settings.SaveHistory) return;
+        try
+        {
+            var at = DateTime.Now;
+            var name = _presetName.Length > 0 ? _presetName : "（プリセットなし）";
+            // SQLite の接続は複数のスレッドで同時に使えないため、保存用に別の接続を開く（確認記録の読み書きは画面側の接続で行う）
+            var path = HistoryPath;
+            var id = await Task.Run(() => { using var writer = new HistoryStore(path); return writer.SaveRun(name, at, a, b, cfg, res); });
+            if (IsDisposed || !ReferenceEquals(res, _result)) return;   // 保存中に別の結果へ変わったら、確認記録を結びつけない
+            _history ??= new HistoryStore(path);
+            _reviews = new RunReviews(_history, id);
+            SetReviewColumns(true);
+            _grid.Invalidate();
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed) _summary.Text += $"　（履歴に保存できませんでした: {ex.Message}）";
+        }
+    }
+
+    private async Task PurgeHistoryAsync()
+    {
+        var days = _update.Settings.HistoryRetentionDays;
+        if (days <= 0 || !File.Exists(HistoryPath)) return;
+        try
+        {
+            await Task.Run(() => { using var s = new HistoryStore(HistoryPath); s.PurgeOlderThan(DateTime.Now.AddDays(-days)); });
+        }
+        catch { /* 他のTallyが履歴を使用中などは、次回の起動時に整理する */ }
+    }
+
+    private void OpenMerge()
+    {
+        if (_ranA == null || _ranB == null || _cfg == null || _result == null) return;
+        var selected = _grid.SelectedRows.Cast<DataGridViewRow>().Select(r => r.Index).Where(i => i >= 0 && i < _result.Rows.Count).ToHashSet();
+        using var dlg = new MergeForm(_ranA, _ranB, _cfg, _result, selected, () =>
+            Stamp(_ranA.SourcePath) != _ranStampA ? "照合したあとに、A のファイルが変更されています。行の位置がずれるおそれがあるため、マージできません。もう一度照合してから実行してください。" : null);
+        dlg.ShowDialog(this);
+    }
+
+    private void GridCellValuePushed(object? sender, DataGridViewCellValueEventArgs e)
+    {
+        if (_reviews == null || _result == null || e.RowIndex < 0 || e.RowIndex >= _result.Rows.Count) return;
+        var key = _result.Rows[e.RowIndex].Key;
+        try
+        {
+            if (e.ColumnIndex == 3) _reviews.SetChecked(key, e.Value is true);
+            else if (e.ColumnIndex == 4) _reviews.SetMemo(key, e.Value?.ToString() ?? "");
+        }
+        catch (Exception ex) { _summary.Text = "確認記録を保存できませんでした: " + ex.Message; }
+        _grid.Invalidate();   // 同じキーの行は確認記録を共有するので、全体を描き直す
     }
 
     private void SavePreset()
@@ -298,7 +391,7 @@ public sealed class MainForm : Form
             var name = Path.GetFileNameWithoutExtension(dlg.FileName);
             var opt = new LoadOptions { HeaderRow = (int)_headerRow.Value };
             var preset = Preset.FromConfig(name, _a, _b, cfg, opt, opt);
-            _presets.Save(preset);
+            _presets.Save(preset); _presetName = name;
             if (!string.Equals(Path.GetDirectoryName(dlg.FileName), _presets.Directory, StringComparison.OrdinalIgnoreCase))
                 _presets.Export(name, dlg.FileName);   // 共有フォルダなど別の場所を選んだ場合は、そこにも書き出す
             _summary.Text = $"プリセット「{name}」を保存しました";
@@ -317,7 +410,7 @@ public sealed class MainForm : Form
         {
             var p = _presets.Import(dlg.FileName);
             _headerRow.Value = Math.Clamp(p.HeaderRowA, 1, 1000);
-            _presetPairs = p.Pairs;
+            _presetPairs = p.Pairs; _presetName = p.Name;
             _mode.SelectedIndex = Math.Max(0, _mode.Items.Cast<ModeItem>().ToList().FindIndex(m => m.Mode == p.KeyMode));
             if (p.KeyA.Count > 0) { SelectHeader(_keyA, p.KeyA[0].Column); _stepsA.Text = KeyStepParser.Format(p.KeyA[0].Steps); }
             if (p.KeyB.Count > 0) { SelectHeader(_keyB, p.KeyB[0].Column); _stepsB.Text = KeyStepParser.Format(p.KeyB[0].Steps); }
@@ -337,29 +430,26 @@ public sealed class MainForm : Form
 
     private void Export()
     {
-        if (_a == null || _b == null || _cfg == null || _result == null) return;
-        using var dlg = new SaveFileDialog
-        {
-            Filter = "Excel|*.xlsx",
-            FileName = ResultExporter.DefaultFileName(_a.Name, _b.Name, DateTime.Now),
-        };
-        if (dlg.ShowDialog() != DialogResult.OK) return;
-        ResultExporter.Export(dlg.FileName, _a, _b, _cfg, _result, DateTime.Now);
-        _summary.Text = "出力しました: " + dlg.FileName;
+        if (_ranA == null || _ranB == null || _cfg == null || _result == null) return;
+        var dest = FormKit.SaveAs(this, "Excel|*.xlsx", ResultExporter.DefaultFileName(_ranA.Name, _ranB.Name, DateTime.Now), new[] { _ranA.SourcePath, _ranB.SourcePath });
+        if (dest == null) return;
+        ResultExporter.Export(dest, _ranA, _ranB, _cfg, _result, DateTime.Now);
+        _summary.Text = "出力しました: " + dest;
     }
 
     /// <summary>選択行のA・B対比（比較列ごとにA値とB値を並べ、相違は赤字）。</summary>
     private void ShowDetail()
     {
         _detail.Rows.Clear();
-        if (_a == null || _b == null || _cfg == null || _result == null) return;
+        if (_ranA == null || _ranB == null || _cfg == null || _result == null) return;
+        var ta = _ranA; var tb = _ranB;
         if (_grid.CurrentRow is not { } cur || cur.Index < 0 || cur.Index >= _result.Rows.Count) return;
         var r = _result.Rows[cur.Index];
         for (var p = 0; p < _cfg.Pairs.Count; p++)
         {
             var pair = _cfg.Pairs[p];
-            var va = r.RowA is { } ia ? _a.Cell(ia, pair.ColA) : "";
-            var vb = r.RowB is { } ib ? _b.Cell(ib, pair.ColB) : "";
+            var va = r.RowA is { } ia ? ta.Cell(ia, pair.ColA) : "";
+            var vb = r.RowB is { } ib ? tb.Cell(ib, pair.ColB) : "";
             var idx = _detail.Rows.Add(pair.Name, va, vb);
             if (r.DiffPairs.Contains(p)) _detail.Rows[idx].DefaultCellStyle.ForeColor = Color.Red;
         }
@@ -373,7 +463,9 @@ public sealed class MainForm : Form
         {
             0 => ResultExporter.VerdictLabel(r.Verdict),
             1 => r.Key,
-            _ => r.Verdict == Verdict.NeedsReview ? r.Reason : string.Join("、", r.DiffPairs.Select(p => _cfg.Pairs[p].Name)),
+            2 => r.Verdict == Verdict.NeedsReview ? r.Reason : string.Join("、", r.DiffPairs.Select(p => _cfg.Pairs[p].Name)),
+            3 => _reviews?.IsChecked(r.Key) ?? false,
+            _ => _reviews?.Memo(r.Key) ?? "",
         };
     }
 
