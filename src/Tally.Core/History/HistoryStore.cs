@@ -27,7 +27,8 @@ public sealed class HistoryStore : IDisposable
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(dbPath));
         if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
-        _db = new SqliteConnection($"Data Source={dbPath}");
+        // 常駐の監視と画面など、複数のプロセスが同じ履歴を開くことがあるため、書き込み中は待つ
+        _db = new SqliteConnection($"Data Source={dbPath};Default Timeout=15");
         _db.Open();
         Exec("""
             CREATE TABLE IF NOT EXISTS runs(
@@ -145,24 +146,34 @@ public sealed class HistoryStore : IDisposable
         return list;
     }
 
-    /// <summary>保存期間を過ぎた履歴を削除する（確認記録も一緒に消す）。</summary>
+    /// <summary>保存期間を過ぎた履歴を削除する（確認記録も一緒に消す）。途中で失敗しても、行・確認記録・実行記録がばらばらに残らないよう、まとめて行う。</summary>
     public int PurgeOlderThan(DateTime cutoff)
     {
-        var ids = new List<long>();
-        using (var cmd = _db.CreateCommand())
-        {
-            cmd.CommandText = "SELECT id FROM runs WHERE at < $c";
-            cmd.Parameters.AddWithValue("$c", Iso(cutoff));
-            using var r = cmd.ExecuteReader();
-            while (r.Read()) ids.Add(r.GetInt64(0));
-        }
-        foreach (var id in ids)
-        {
-            Exec("DELETE FROM rows WHERE run_id=$i", ("$i", id));
-            Exec("DELETE FROM reviews WHERE run_id=$i", ("$i", id));
-            Exec("DELETE FROM runs WHERE id=$i", ("$i", id));
-        }
-        return ids.Count;
+        using var tx = _db.BeginTransaction();
+        var n = ExecIn(tx, "DELETE FROM rows WHERE run_id IN (SELECT id FROM runs WHERE at < $c)", ("$c", Iso(cutoff)));
+        ExecIn(tx, "DELETE FROM reviews WHERE run_id IN (SELECT id FROM runs WHERE at < $c)", ("$c", Iso(cutoff)));
+        var runs = ExecIn(tx, "DELETE FROM runs WHERE at < $c", ("$c", Iso(cutoff)));
+        tx.Commit();
+        return runs;
+    }
+
+    /// <summary>1件の履歴を、行・確認記録ごと削除する。</summary>
+    public void DeleteRun(long runId)
+    {
+        using var tx = _db.BeginTransaction();
+        ExecIn(tx, "DELETE FROM rows WHERE run_id=$i", ("$i", runId));
+        ExecIn(tx, "DELETE FROM reviews WHERE run_id=$i", ("$i", runId));
+        ExecIn(tx, "DELETE FROM runs WHERE id=$i", ("$i", runId));
+        tx.Commit();
+    }
+
+    private int ExecIn(SqliteTransaction tx, string sql, params (string, object?)[] p)
+    {
+        using var cmd = _db.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = sql;
+        foreach (var (n, v) in p) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
+        return cmd.ExecuteNonQuery();
     }
 
     // ---- 確認済み管理 ----
