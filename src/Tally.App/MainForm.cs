@@ -25,6 +25,7 @@ public sealed class MainForm : Form
     private readonly Button _merge = new() { Text = "マージ出力…", AutoSize = true, Enabled = false };
     private readonly Button _savePreset = new() { Text = "プリセット保存", AutoSize = true };
     private readonly Button _loadPreset = new() { Text = "プリセット読込", AutoSize = true };
+    private readonly Button _clearPreset = new() { Text = "プリセット解除", AutoSize = true, Enabled = false };
     private readonly Label _summary = new() { AutoSize = true, Text = "A・Bのファイルを選んでください（ドラッグ＆ドロップ可）" };
     private readonly DataGridView _grid = new()
     {
@@ -40,12 +41,10 @@ public sealed class MainForm : Form
     private Table? _a, _b;
     /// <summary>結果を出したときの表。ファイルを読み直しても、結果・詳細・出力・マージは、結果と同じ表を使う。</summary>
     private Table? _ranA, _ranB;
-    private (DateTime, long)? _stampA, _ranStampA;   // A のファイルの更新日時と大きさ（読み込み時／照合時）
-
-    private static (DateTime, long)? Stamp(string path)
-    {
-        try { var f = new FileInfo(path); return f.Exists ? (f.LastWriteTimeUtc, f.Length) : null; } catch { return null; }
-    }
+    private FileStamp? _ranStampA;   // 照合したときの A のファイルの更新日時と大きさ（マージ前の変更確認用）
+    // 読み込み済みのファイルの記録（パス・見出し行・更新日時）。同じなら読み直さない
+    private (string Path, int HeaderRow, FileStamp? Stamp)? _loadedA, _loadedB;
+    private FileStamp? _stampA;
     private MatchConfig? _cfg;
     private MatchResult? _result;
     private CancellationTokenSource? _cts;
@@ -94,6 +93,7 @@ public sealed class MainForm : Form
         bar.Controls.Add(_merge);
         bar.Controls.Add(_savePreset);
         bar.Controls.Add(_loadPreset);
+        bar.Controls.Add(_clearPreset);
         bar.Controls.Add(_summary);
         _summary.Margin = new Padding(12, 6, 0, 0);
 
@@ -123,6 +123,7 @@ public sealed class MainForm : Form
         _preview.Click += (_, _) => ShowPreview();
         _savePreset.Click += (_, _) => SavePreset();
         _loadPreset.Click += (_, _) => LoadPreset();
+        _clearPreset.Click += (_, _) => { _presetPairs = null; _presetName = ""; _clearPreset.Enabled = false; _summary.Text = "プリセットを解除しました（同じ見出しの列を比較します）"; };
         _grid.CellValueNeeded += GridCellValueNeeded;
         _grid.CellFormatting += GridCellFormatting;
         _grid.SelectionChanged += (_, _) => ShowDetail();
@@ -155,16 +156,22 @@ public sealed class MainForm : Form
 
     private void TryLoad()
     {
-        _run.Enabled = false; _export.Enabled = false; _merge.Enabled = false;
+        var row = (int)_headerRow.Value;
         try
         {
-            var opt = new LoadOptions { HeaderRow = (int)_headerRow.Value };
-            if (File.Exists(_pathA.Text)) { _stampA = Stamp(_pathA.Text); _a = TableLoader.Load(_pathA.Text, opt); Fill(_keyA, _a); }
-            if (File.Exists(_pathB.Text)) { _b = TableLoader.Load(_pathB.Text, opt); Fill(_keyB, _b); }
+            var changedA = LoadSide(_pathA.Text, row, _keyA, ref _a, ref _loadedA, out var stampA);
+            if (changedA) _stampA = stampA;
+            var changedB = LoadSide(_pathB.Text, row, _keyB, ref _b, ref _loadedB, out _);
+            if (!changedA && !changedB) return;   // 何も変わっていなければ、選んだキーも結果も、そのままにする
+            _run.Enabled = false; _export.Enabled = false; _merge.Enabled = false;
             if (_a != null && _b != null)
             {
-                var i = _b.Headers.ToList().IndexOf(_a.Headers[_keyA.SelectedIndex]);
-                if (i >= 0) _keyB.SelectedIndex = i;
+                // B のキーは、読み直したときだけ、A のキーと同じ見出しに合わせる（選び直したキーは残す）
+                if (changedB || changedA && _keyB.SelectedIndex < 0)
+                {
+                    var i = _b.Headers.ToList().IndexOf(_a.Headers[Math.Max(0, _keyA.SelectedIndex)]);
+                    if (i >= 0) _keyB.SelectedIndex = i;
+                }
                 _run.Enabled = true;
                 _summary.Text = $"A: {_a.Rows.Count}行 / B: {_b.Rows.Count}行を読み込みました";
                 var suggested = _presets.Suggest(_a, _b);
@@ -176,15 +183,35 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
+            _run.Enabled = false;
             _summary.Text = "読み込みに失敗: " + ex.Message;
         }
     }
 
-    private static void Fill(ComboBox box, Table t)
+    /// <summary>片側のファイルを読み込む。パス・見出し行・更新日時が前回と同じなら読み直さない。読み込めなかったときは、前の表を残さない。戻り値は、状態が変わったか。</summary>
+    private static bool LoadSide(string text, int headerRow, ComboBox key, ref Table? table, ref (string Path, int HeaderRow, FileStamp? Stamp)? loaded, out FileStamp? stamp)
     {
-        box.Items.Clear();
-        foreach (var h in t.Headers) box.Items.Add(h);
-        if (box.Items.Count > 0) box.SelectedIndex = 0;
+        var path = FormKit.Clean(text);
+        stamp = null;
+        if (path.Length == 0 || !File.Exists(path))
+        {
+            var had = table != null;
+            table = null; loaded = null; key.Items.Clear();   // 欄と違う表で照合してしまわないよう、前の表は捨てる
+            return had;
+        }
+        stamp = FileStamp.Of(path);
+        var sig = (Path.GetFullPath(path), headerRow, stamp);
+        if (table != null && loaded == sig) return false;
+        var previousKey = key.SelectedItem as string;
+        table = null; loaded = null;   // 読み込みに失敗したときに、前の表が残らないようにする
+        table = TableLoader.Load(path, new LoadOptions { HeaderRow = headerRow });
+        loaded = sig;
+        key.Items.Clear();
+        foreach (var h in table.Headers) key.Items.Add(h);
+        // 選んでいたキー列は、同じ見出しがあれば保つ（無ければ先頭）
+        var keep = previousKey != null ? key.Items.IndexOf(previousKey) : -1;
+        if (key.Items.Count > 0) key.SelectedIndex = keep >= 0 ? keep : 0;
+        return true;
     }
 
     /// <summary>画面の設定から照合設定を組み立てる。加工の記法エラーは例外で返す。</summary>
@@ -201,10 +228,13 @@ public sealed class MainForm : Form
 
         if (_presetPairs != null)
         {
-            // プリセット由来の比較列（見出し名で解決。無い列は読み飛ばす）
+            // プリセット由来の比較列（見出し名で解決）。無い列は、黙って読み飛ばさず、列名を示して止める
+            var missing = new List<string>();
             foreach (var p in _presetPairs)
             {
                 var ia = a.IndexOf(p.ColumnA); var ib = b.IndexOf(p.ColumnB);
+                if (ia < 0) missing.Add($"A に「{p.ColumnA}」");
+                if (ib < 0) missing.Add($"B に「{p.ColumnB}」");
                 if (ia < 0 || ib < 0) continue;
                 cfg.Pairs.Add(new ColumnPair
                 {
@@ -213,6 +243,8 @@ public sealed class MainForm : Form
                     SkipIfAEmpty = p.SkipIfAEmpty, Normalize = p.Normalize.Clone(),
                 });
             }
+            if (missing.Count > 0)
+                throw new InvalidOperationException($"プリセット「{_presetName}」の比較列が、選んだファイルにありません: {string.Join("、", missing)}。ファイルの見出し行を確かめるか、「プリセット解除」を押してください。");
             return cfg;
         }
         // 同名の列を比較列として自動ペア化（キー列は除く）
@@ -293,6 +325,12 @@ public sealed class MainForm : Form
         MatchConfig cfg;
         try { cfg = BuildConfig(a, b); }
         catch (Exception ex) { _summary.Text = "設定エラー: " + ex.Message; return; }
+        if (cfg.Pairs.Count == 0)
+        {
+            // 比較する列が1つも無いと、値が違っても全件「一致」になってしまうため、実行しない
+            _summary.Text = "比較する列がありません。A と B に同じ見出しの列（キー列以外）が無いため、照合しても全件一致になってしまいます。見出し行を確かめるか、比較列を持つプリセットを読み込んでください。";
+            return;
+        }
         _run.Enabled = false;
         _summary.Text = "照合中...";
         try
@@ -308,7 +346,7 @@ public sealed class MainForm : Form
             _grid.RowCount = 0;
             _grid.RowCount = _result.Rows.Count;
             _grid.Invalidate();
-            _summary.Text = $"一致 {_result.Count(Verdict.Match)} / 相違 {_result.Count(Verdict.Diff)} / Aのみ {_result.Count(Verdict.AOnly)} / Bのみ {_result.Count(Verdict.BOnly)} / 要確認 {_result.Count(Verdict.NeedsReview)}";
+            _summary.Text = $"比較列 {cfg.Pairs.Count} 列 / 一致 {_result.Count(Verdict.Match)} / 相違 {_result.Count(Verdict.Diff)} / Aのみ {_result.Count(Verdict.AOnly)} / Bのみ {_result.Count(Verdict.BOnly)} / 要確認 {_result.Count(Verdict.NeedsReview)}";
             _export.Enabled = true;
             _merge.Enabled = true;
             await SaveHistoryAsync(a, b, cfg, _result);
@@ -365,7 +403,7 @@ public sealed class MainForm : Form
         if (_ranA == null || _ranB == null || _cfg == null || _result == null) return;
         var selected = _grid.SelectedRows.Cast<DataGridViewRow>().Select(r => r.Index).Where(i => i >= 0 && i < _result.Rows.Count).ToHashSet();
         using var dlg = new MergeForm(_ranA, _ranB, _cfg, _result, selected, () =>
-            Stamp(_ranA.SourcePath) != _ranStampA ? "照合したあとに、A のファイルが変更されています。行の位置がずれるおそれがあるため、マージできません。もう一度照合してから実行してください。" : null);
+            FileStamp.StaleReason(_ranA.SourcePath, _ranStampA));
         dlg.ShowDialog(this);
     }
 
@@ -412,7 +450,7 @@ public sealed class MainForm : Form
         {
             var p = _presets.Import(dlg.FileName);
             _headerRow.Value = Math.Clamp(p.HeaderRowA, 1, 1000);
-            _presetPairs = p.Pairs; _presetName = p.Name;
+            _presetPairs = p.Pairs; _presetName = p.Name; _clearPreset.Enabled = true;
             _mode.SelectedIndex = Math.Max(0, _mode.Items.Cast<ModeItem>().ToList().FindIndex(m => m.Mode == p.KeyMode));
             if (p.KeyA.Count > 0) { SelectHeader(_keyA, p.KeyA[0].Column); _stepsA.Text = KeyStepParser.Format(p.KeyA[0].Steps); }
             if (p.KeyB.Count > 0) { SelectHeader(_keyB, p.KeyB[0].Column); _stepsB.Text = KeyStepParser.Format(p.KeyB[0].Steps); }
@@ -430,13 +468,27 @@ public sealed class MainForm : Form
         if (i >= 0) box.SelectedIndex = i;
     }
 
-    private void Export()
+    private async void Export()
     {
         if (_ranA == null || _ranB == null || _cfg == null || _result == null) return;
         var dest = FormKit.SaveAs(this, "Excel|*.xlsx", ResultExporter.DefaultFileName(_ranA.Name, _ranB.Name, DateTime.Now), new[] { _ranA.SourcePath, _ranB.SourcePath });
         if (dest == null) return;
-        ResultExporter.Export(dest, _ranA, _ranB, _cfg, _result, DateTime.Now);
-        _summary.Text = "出力しました: " + dest;
+        var a = _ranA; var b = _ranB; var cfg = _cfg; var res = _result;
+        _export.Enabled = false; _summary.Text = "出力中...";
+        try
+        {
+            await Task.Run(() => ResultExporter.Export(dest, a, b, cfg, res, DateTime.Now));
+            if (!IsDisposed) _summary.Text = "出力しました: " + dest;
+        }
+        catch (IOException ex)
+        {
+            if (!IsDisposed) { _summary.Text = "出力できませんでした"; FormKit.Warn(this, "出力先のファイルを書き込めません。同じ名前のファイルが Excel などで開かれていれば、閉じてからもう一度実行してください。\n\n" + ex.Message, "出力できませんでした"); }
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed) { _summary.Text = "出力できませんでした"; FormKit.Warn(this, ex.Message, "出力できませんでした"); }
+        }
+        finally { if (!IsDisposed) _export.Enabled = true; }
     }
 
     /// <summary>選択行のA・B対比（比較列ごとにA値とB値を並べ、相違は赤字）。</summary>
