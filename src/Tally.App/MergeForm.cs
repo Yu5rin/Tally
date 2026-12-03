@@ -26,7 +26,7 @@ public sealed class MergeForm : Form
     /// <param name="staleCheck">照合のあとで A のファイルが変わっていないかの確認。変わっていれば理由を返す（行番号がずれて別の行へ書くのを防ぐ）。</param>
     public MergeForm(Table a, Table b, MatchConfig cfg, MatchResult result, HashSet<int> selectedRows, Func<string?>? staleCheck = null)
     {
-        _a = a; _b = b; _cfg = cfg; _result = result; _selected = selectedRows;
+        _a = a; _b = b; _cfg = cfg; _result = result; _selected = selectedRows; _staleCheck = staleCheck;
         Text = "Tally - マージ出力";
         Width = 520; Height = 520; MinimizeBox = false; MaximizeBox = false; StartPosition = FormStartPosition.CenterParent;
         FormKit.SetIcon(this);
