@@ -14,8 +14,9 @@ public static class PptxMarkup
 {
     public static void Write(string newPath, string destPath, SlideDiffResult diff, MarkupStyle? style = null, string author = "Tally", DateTime? when = null)
     {
-        if (Path.GetFullPath(newPath).Equals(Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("元ファイルは上書きできません。別名で保存してください。");
+        foreach (var srcPath in new[] { newPath, diff.OldDoc.Path })
+            if (!string.IsNullOrEmpty(srcPath) && Path.GetFullPath(srcPath).Equals(Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("元ファイルは上書きできません。別名で保存してください。");
         style ??= new MarkupStyle();
         var date = when ?? DateTime.Now;
         using (var fs = DocumentReader.OpenShared(newPath)) { using var o = File.Create(destPath); fs.CopyTo(o); }

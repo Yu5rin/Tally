@@ -8,8 +8,11 @@ namespace Tally.Core.Output;
 /// <summary>元ファイルのコピーに結果を書き込む処理の共通部。元ファイルは書き換えず、必ず別名で保存する。</summary>
 internal static class WorkbookCopy
 {
-    public static XLWorkbook OpenCopy(Table t, string dest)
+    public static XLWorkbook OpenCopy(Table t, string dest, params Table[] others)
     {
+        foreach (var o in others)
+            if (!string.IsNullOrEmpty(o.SourcePath) && Path.GetFullPath(dest).Equals(Path.GetFullPath(o.SourcePath), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("元ファイルは上書きできません。別名で保存してください。");
         if (string.IsNullOrEmpty(t.SourcePath) || !File.Exists(t.SourcePath))
             throw new InvalidOperationException("元ファイルの場所が分かりません。ファイルから読み込んだ表のみ対応します。");
         if (!Path.GetExtension(t.SourcePath).Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
@@ -44,9 +47,10 @@ internal static class WorkbookCopy
 /// <summary>結果を元ファイル（A側またはB側）のコピーに書き戻す。判定区分列とセルの色を足すだけで、値は変えない。</summary>
 public static class ResultWriteBack
 {
-    public static void Write(string dest, Table t, bool sideIsA, MatchResult result, MatchConfig cfg)
+    /// <param name="other">反対側の表。出力先が反対側の元ファイルと同じなら拒否する。</param>
+    public static void Write(string dest, Table t, bool sideIsA, MatchResult result, MatchConfig cfg, Table? other = null)
     {
-        using var wb = WorkbookCopy.OpenCopy(t, dest);
+        using var wb = other == null ? WorkbookCopy.OpenCopy(t, dest) : WorkbookCopy.OpenCopy(t, dest, other);
         var ws = WorkbookCopy.Sheet(wb, t);
         var col = WorkbookCopy.NextColumn(ws, t);
         var head = ws.Cell(t.HeaderRowNumber, col);
@@ -99,7 +103,7 @@ public static class MergeWriter
     public static MergeReport Write(string dest, Table a, Table b, MatchConfig cfg, MatchResult result, MergeOptions opt)
     {
         var report = new MergeReport();
-        using var wb = WorkbookCopy.OpenCopy(a, dest);
+        using var wb = WorkbookCopy.OpenCopy(a, dest, b);
         var ws = WorkbookCopy.Sheet(wb, a);
         var log = new List<string[]>();   // 種別, 行, 列, 旧値, 新値, キー, 備考
         bool Selected(int i) => opt.SelectedRows == null || opt.SelectedRows.Contains(i);
@@ -164,7 +168,12 @@ public static class MergeWriter
                 var rr = result.Rows[i];
                 if (rr.Verdict != Verdict.BOnly || !Selected(i)) continue;
                 last++;
-                foreach (var (ci, bi) in map) SetTyped(ws.Cell(last, ci + 1), b.Cell(rr.RowB!.Value, bi), CompareMethod.Number);
+                foreach (var (ci, bi) in map)
+                {
+                    // 数値比較の対象列だけ数値で書く。品番などは文字列のまま（1E5 を 100000 にしない）
+                    var m = cfg.Pairs.Any(p => p.ColA == ci && p.Method == CompareMethod.Number) ? CompareMethod.Number : CompareMethod.Text;
+                    SetTyped(ws.Cell(last, ci + 1), b.Cell(rr.RowB!.Value, bi), m);
+                }
                 ws.Range(last, 1, last, Math.Max(1, a.Headers.Count)).Style.Fill.BackgroundColor = Changed;
                 log.Add(new[] { "追加", last.ToString(), "", "", "", rr.Key, "Bのみの行を追加" });
                 report.Added++;
@@ -191,7 +200,7 @@ public static class MergeWriter
     {
         var t = v.Trim();
         var leadingZero = t.Length > 1 && t[0] == '0' && t[1] != '.';
-        if (!leadingZero && decimal.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)) cell.Value = d;
+        if (method == CompareMethod.Number && !leadingZero && decimal.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)) cell.Value = d;
         else cell.Value = v;
     }
 }

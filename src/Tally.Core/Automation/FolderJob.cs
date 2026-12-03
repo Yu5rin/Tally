@@ -13,7 +13,7 @@ public sealed class FolderJobConfig
     public string PatternB { get; set; } = "B_*.xlsx";
     public string PresetName { get; set; } = "";
     public string OutputFolder { get; set; } = "";
-    /// <summary>処理済みの入力ファイルの移動先。空なら移動せず、同じ組を再処理しないよう記録だけ残す。</summary>
+    /// <summary>処理済みの入力ファイルの移動先。空なら移動せず、処理した組をログ横の「.processed」ファイルに記録して再処理しない。</summary>
     public string ProcessedFolder { get; set; } = "";
 
     public static FolderJobConfig Load(string path) =>
@@ -51,8 +51,16 @@ public static class FolderJobRunner
     {
         var t = now ?? DateTime.Now;
         var done = new List<FolderJobEntry>();
+        if (!string.IsNullOrEmpty(cfg.ProcessedFolder) && SameDir(cfg.ProcessedFolder, cfg.WatchFolder))
+            throw new InvalidOperationException("処理済みフォルダが監視フォルダと同じです。別のフォルダを指定してください。");
+        // 移動しない設定でも二重処理しないよう、処理した組の署名（名前・サイズ・更新日時）を記録する
+        var statePath = logPath + ".processed";
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(logPath))!);
+        var seen = File.Exists(statePath) ? File.ReadAllLines(statePath, Encoding.UTF8).ToHashSet() : new HashSet<string>();
         foreach (var (key, a, b) in FindPairs(cfg))
         {
+            var sig = Signature(a, b);
+            if (seen.Contains(sig)) continue;
             var outName = $"照合結果_{(string.IsNullOrEmpty(key) ? "result" : Sanitize(key))}_{t:yyyyMMdd_HHmmss}.xlsx";
             var outPath = Path.Combine(string.IsNullOrEmpty(cfg.OutputFolder) ? cfg.WatchFolder : cfg.OutputFolder, outName);
             var r = JobRunner.Run(presetsDir, cfg.PresetName, a, b, outPath, t);
@@ -63,12 +71,22 @@ public static class FolderJobRunner
                 try { Directory.CreateDirectory(cfg.ProcessedFolder); Move(a, cfg.ProcessedFolder); Move(b, cfg.ProcessedFolder); }
                 catch (Exception ex) { message += $"（入力の移動に失敗: {ex.Message}）"; }
             }
+            if (r.ExitCode != JobRunner.ExitError) File.AppendAllText(statePath, sig + "\r\n", Encoding.UTF8);
             var entry = new FolderJobEntry(key, a, b, r with { Message = message });
             done.Add(entry);
             AppendLog(logPath, cfg.Name, entry, t);
         }
         return done;
     }
+
+    private static string Signature(string a, string b)
+    {
+        string One(string f) { var i = new FileInfo(f); return $"{i.FullName}|{i.Length}|{i.LastWriteTimeUtc.Ticks}"; }
+        return One(a) + "||" + One(b);
+    }
+
+    private static bool SameDir(string x, string y) =>
+        Path.GetFullPath(x).TrimEnd('/', '\\').Equals(Path.GetFullPath(y).TrimEnd('/', '\\'), StringComparison.OrdinalIgnoreCase);
 
     private static void AppendLog(string logPath, string job, FolderJobEntry e, DateTime t)
     {

@@ -11,8 +11,9 @@ public static class PdfMarkup
 {
     public static void Write(string newPath, string destPath, DocDiffResult diff, MarkupStyle? style = null)
     {
-        if (Path.GetFullPath(newPath).Equals(Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("元ファイルは上書きできません。別名で保存してください。");
+        foreach (var srcPath in new[] { newPath, diff.OldDoc.Path })
+            if (!string.IsNullOrEmpty(srcPath) && Path.GetFullPath(srcPath).Equals(Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("元ファイルは上書きできません。別名で保存してください。");
         style ??= new MarkupStyle();
 
         byte[] bytes;
