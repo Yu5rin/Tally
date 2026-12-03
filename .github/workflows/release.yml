@@ -27,6 +27,9 @@ jobs:
           dotnet publish src/Tally.App -c Release -r win-x64 --self-contained false -p:Version=$ver -p:DebugType=none -p:DebugSymbols=false -o $out
           dotnet publish src/Tally.Cli -c Release -r win-x64 --self-contained false -p:Version=$ver -p:DebugType=none -p:DebugSymbols=false -o "$out/cli"
           Compress-Archive -Path "$out/*" -DestinationPath "dist/Tally-$tag-win-x64.zip"
+      - name: zip の中身を検査
+        shell: pwsh
+        run: ./.github/scripts/check-zip.ps1 -Zip "dist/Tally-${{ github.ref_name }}-win-x64.zip"
       - name: リリース本文と下書き作成
         shell: pwsh
         env:
