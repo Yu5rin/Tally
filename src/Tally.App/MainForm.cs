@@ -214,7 +214,12 @@ public sealed class MainForm : Form
         about.Click += (_, _) => MessageBox.Show(this, $"Tally {UpdateController.Current}\n通信は、更新の確認とダウンロードのときだけ GitHub に対して行います。", "バージョン情報");
         var help = new ToolStripMenuItem("ヘルプ(&H)");
         help.DropDownItems.AddRange(new ToolStripItem[] { check, fromZip, auto, new ToolStripSeparator(), about });
+        var docCompare = new ToolStripMenuItem("文書比較(&D)…");
+        docCompare.Click += (_, _) => new DocCompareForm().Show(this);
+        var tools = new ToolStripMenuItem("ツール(&T)");
+        tools.DropDownItems.Add(docCompare);
         var menu = new MenuStrip { Dock = DockStyle.Top };
+        menu.Items.Add(tools);
         menu.Items.Add(help);
         MainMenuStrip = menu;
         Controls.Add(menu);
