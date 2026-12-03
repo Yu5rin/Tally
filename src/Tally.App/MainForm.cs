@@ -433,6 +433,7 @@ public sealed class MainForm : Form
             if (IsDisposed) return;
             // 入力途中のメモが、新しい結果の別のキーに書かれないよう、先に編集を取り消し、確認記録との結びつきを外す
             _grid.CancelEdit(); _reviews = null;
+            _view = Array.Empty<int>();   // 新しい結果に変わる間、古い行の対応で新しい結果を引かない
             _result = res;
             _cfg = cfg; _ranA = a; _ranB = b; _ranStampA = stampA;
             SetReviewColumns(false);
@@ -499,7 +500,7 @@ public sealed class MainForm : Form
     }
 
     /// <summary>画面の行番号を、結果（_result.Rows）の行番号へ直す。範囲外は -1。</summary>
-    private int Src(int gridRow) => gridRow >= 0 && gridRow < _view.Length ? _view[gridRow] : -1;
+    private int Src(int gridRow) => _result != null && gridRow >= 0 && gridRow < _view.Length && _view[gridRow] < _result.Rows.Count ? _view[gridRow] : -1;
 
     /// <summary>「表示」と「検索」の条件で、一覧に出す行を絞り直す。結果そのものと出力は変えない（Excel 出力は全件）。</summary>
     private void ApplyView()

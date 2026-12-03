@@ -52,6 +52,7 @@ public sealed class ResultFilterTests
         Assert.Equal(new[] { 2 }, ResultFilter.Apply(r, cfg, ResultFilterKind.All, "Aのみ", null));         // 判定の表示名
         Assert.Equal(new[] { 6 }, ResultFilter.Apply(r, cfg, ResultFilterKind.Diff, "納期", null));          // 絞り込みと併用
         Assert.Empty(ResultFilter.Apply(r, cfg, ResultFilterKind.All, "なにもない", null));
+        Assert.Equal(new[] { 1 }, ResultFilter.Apply(r, cfg, ResultFilterKind.All, "Ｋ２", null));         // 全角の英数字も、半角のキーに当たる
     }
 
     [Fact]

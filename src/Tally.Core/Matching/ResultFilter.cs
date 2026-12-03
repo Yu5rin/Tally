@@ -10,12 +10,12 @@ public static class ResultFilter
 {
     /// <summary>
     /// 条件に合う行の添字（結果の行の並びのまま）を返す。
-    /// text は空白で区切った語をすべて含む行だけ（大文字小文字・全角半角の違いは区別する）。対象はキー・判定・相違した列名・理由。
+    /// text は空白で区切った語をすべて含む行だけ（大文字小文字と、全角・半角の違いは区別しない）。対象はキー・判定・相違した列名・理由。
     /// isChecked は「確認済み」の判定（確認記録が無いときは null で、すべて未確認とみなす）。
     /// </summary>
     public static int[] Apply(MatchResult result, MatchConfig? cfg, ResultFilterKind kind, string? text, Func<string, bool>? isChecked)
     {
-        var words = (text ?? "").Split(new[] { ' ', '　', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        var words = Norm(text ?? "").Split(new[] { ' ', '　', '\t' }, StringSplitOptions.RemoveEmptyEntries);
         var list = new List<int>(result.Rows.Count);
         for (var i = 0; i < result.Rows.Count; i++)
         {
@@ -34,13 +34,16 @@ public static class ResultFilter
             if (!ok) continue;
             if (words.Length > 0)
             {
-                var hay = SearchText(r, cfg);
+                var hay = Norm(SearchText(r, cfg));
                 if (!words.All(w => hay.Contains(w, StringComparison.OrdinalIgnoreCase))) continue;
             }
             list.Add(i);
         }
         return list.ToArray();
     }
+
+    /// <summary>全角の英数字・記号や半角カナなどを、互換形（NFKC）にそろえる。「Ｋ２」を「K2」で探せるようにする。</summary>
+    private static string Norm(string s) => s.Normalize(System.Text.NormalizationForm.FormKC);
 
     private static string SearchText(RowResult r, MatchConfig? cfg)
     {
