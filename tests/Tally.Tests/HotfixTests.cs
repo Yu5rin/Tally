@@ -70,6 +70,32 @@ public sealed class HotfixTests : IDisposable
     }
 
     [Fact]
+    public void 旧版が作った空のcli_presetsは採用せず_親のpresetsを使う()
+    {
+        Directory.CreateDirectory(P("app3/cli/presets")); Directory.CreateDirectory(P("app3/presets"));
+        File.WriteAllText(P("app3/presets/m.json"), "{}");
+        Assert.Equal(P("app3/presets"), CliRunner.ResolvePresetsDir(P("app3/cli")));
+        File.WriteAllText(P("app3/cli/presets/own.json"), "{}");   // CLI 専用に置いたプリセットがあれば、そちらを使う
+        Assert.Equal(P("app3/cli/presets"), CliRunner.ResolvePresetsDir(P("app3/cli")));
+    }
+
+    [Fact]
+    public void 日付範囲ルールは_和暦や仏暦の環境でも西暦で保存して読み戻せる()
+    {
+        var old = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            var th = new System.Globalization.CultureInfo("th-TH");
+            System.Globalization.CultureInfo.CurrentCulture = th;
+            var headers = new[] { "日付" };
+            var rule = CheckRuleBuilder.Build(new CheckRuleSpec("range", "日付", "2020/1/1~2030/12/31"), headers);
+            var s = CheckRuleBuilder.Describe(rule, headers);
+            Assert.Equal("2020/1/1~2030/12/31", s.Param);
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = old; }
+    }
+
+    [Fact]
     public void 無効のジョブは_スケジュール実行_tally_cli_job_で見送られ_ファイルは動かない()
     {
         Directory.CreateDirectory(P("in")); File.WriteAllText(P("in/A_1.xlsx"), "x"); File.WriteAllText(P("in/B_1.xlsx"), "x");
