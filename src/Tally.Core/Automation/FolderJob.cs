@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace Tally.Core.Automation;
@@ -15,12 +16,36 @@ public sealed class FolderJobConfig
     public string OutputFolder { get; set; } = "";
     /// <summary>処理済みの入力ファイルの移動先。空なら移動せず、処理した組をログ横の「.processed」ファイルに記録して再処理しない。</summary>
     public string ProcessedFolder { get; set; } = "";
+    /// <summary>無効にしたジョブは、常駐の監視でも処理しない（コマンドラインで直接指定したときは実行する）。</summary>
+    public bool Enabled { get; set; } = true;
+    /// <summary>完了通知を出す条件。</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public NotifyMode Notify { get; set; } = NotifyMode.Always;
+    /// <summary>相違・Aのみ・Bのみ・要確認の合計がこの件数以上なら「警告」として通知する（0 なら使わない）。</summary>
+    public int WarnAtCount { get; set; }
 
     public static FolderJobConfig Load(string path) =>
         JsonSerializer.Deserialize<FolderJobConfig>(File.ReadAllText(path, Encoding.UTF8)) ?? throw new InvalidDataException("ジョブ設定を読めません: " + path);
 
     public void Save(string path) =>
         File.WriteAllText(path, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), Encoding.UTF8);
+}
+
+/// <summary>完了通知を出す条件。</summary>
+public enum NotifyMode
+{
+    /// <summary>毎回通知する。</summary>
+    Always,
+    /// <summary>差異・エラーがあったときだけ通知する（全件一致なら通知しない）。</summary>
+    OnlyIssues,
+    /// <summary>通知しない。</summary>
+    Never,
+}
+
+/// <summary>別のプロセス（常駐の監視とスケジュール実行など）が同じジョブを処理中のため、今回は見送ったことを表す。</summary>
+public sealed class JobBusyException : IOException
+{
+    public JobBusyException(string jobName) : base($"ジョブ「{jobName}」は別のプロセスが処理中のため、今回は見送りました。") { }
 }
 
 public sealed record FolderJobEntry(string Key, string FileA, string FileB, JobResult Result);
@@ -51,12 +76,14 @@ public static class FolderJobRunner
     {
         var t = now ?? DateTime.Now;
         var done = new List<FolderJobEntry>();
+        // 常駐の監視とスケジュール実行が重なっても、同じ組を二重に処理しない
+        using var gate = JobLock.TryAcquire(cfg) ?? throw new JobBusyException(cfg.Name);
         if (!string.IsNullOrEmpty(cfg.ProcessedFolder) && SameDir(cfg.ProcessedFolder, cfg.WatchFolder))
             throw new InvalidOperationException("処理済みフォルダが監視フォルダと同じです。別のフォルダを指定してください。");
         // 移動しない設定でも二重処理しないよう、処理した組の署名（名前・サイズ・更新日時）を記録する
         var statePath = logPath + ".processed";
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(logPath))!);
-        var seen = File.Exists(statePath) ? File.ReadAllLines(statePath, Encoding.UTF8).ToHashSet() : new HashSet<string>();
+        var seen = File.Exists(statePath) ? SharedFile.ReadAllLines(statePath).ToHashSet() : new HashSet<string>();
         foreach (var (key, a, b) in FindPairs(cfg))
         {
             var sig = Signature(a, b);
@@ -71,7 +98,7 @@ public static class FolderJobRunner
                 try { Directory.CreateDirectory(cfg.ProcessedFolder); Move(a, cfg.ProcessedFolder); Move(b, cfg.ProcessedFolder); }
                 catch (Exception ex) { message += $"（入力の移動に失敗: {ex.Message}）"; }
             }
-            if (r.ExitCode != JobRunner.ExitError) File.AppendAllText(statePath, sig + "\r\n", Encoding.UTF8);
+            if (r.ExitCode != JobRunner.ExitError) SharedFile.AppendLine(statePath, sig);
             var entry = new FolderJobEntry(key, a, b, r with { Message = message });
             done.Add(entry);
             AppendLog(logPath, cfg.Name, entry, t);
@@ -92,7 +119,9 @@ public static class FolderJobRunner
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(logPath))!);
         var status = e.Result.ExitCode switch { 0 => "一致", 1 => "差異あり", _ => "エラー" };
-        File.AppendAllText(logPath, $"{t:yyyy-MM-dd HH:mm:ss}\t{job}\t{status}\t{Path.GetFileName(e.FileA)}\t{Path.GetFileName(e.FileB)}\t{e.Result.Message}\r\n", Encoding.UTF8);
+        // 項目の区切り（タブ）や行の区切りがメッセージに入っても、1件1行の形が崩れないようにする
+        static string F(string x) => Regex.Replace(x ?? "", @"[\t\r\n]+", " ");
+        SharedFile.AppendLine(logPath, $"{t:yyyy-MM-dd HH:mm:ss}\t{F(job)}\t{status}\t{F(Path.GetFileName(e.FileA))}\t{F(Path.GetFileName(e.FileB))}\t{F(e.Result.Message)}");
     }
 
     private static void Move(string file, string folder)
@@ -114,4 +143,37 @@ public static class FolderJobRunner
         new("^" + Regex.Escape(pattern).Replace("\\*", "(.*)") + "$", RegexOptions.IgnoreCase);
 
     private static string Sanitize(string s) => string.Concat(s.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+}
+
+/// <summary>全ジョブで共有する実行ログと処理済み記録の読み書き。別のプロセス（常駐・スケジュール実行）が同時に追記しても失敗しないよう、共有して開き、一時的な共有違反は少し待って繰り返す。</summary>
+public static class SharedFile
+{
+    public static string[] ReadAllLines(string path)
+    {
+        for (var i = 0; ; i++)
+        {
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var sr = new StreamReader(fs, Encoding.UTF8);
+                return sr.ReadToEnd().Split('\n').Select(x => x.TrimEnd('\r')).Where(x => x.Length > 0).ToArray();
+            }
+            catch (IOException) when (i < 5) { Thread.Sleep(100); }
+        }
+    }
+
+    public static void AppendLine(string path, string line)
+    {
+        for (var i = 0; ; i++)
+        {
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                var bytes = new UTF8Encoding(fs.Length == 0).GetPreamble().Concat(Encoding.UTF8.GetBytes(line + "\r\n")).ToArray();
+                fs.Write(bytes, 0, bytes.Length);   // 1回の書き込みにして、行の途中で他のプロセスの行が混ざらないようにする
+                return;
+            }
+            catch (IOException) when (i < 5) { Thread.Sleep(100); }
+        }
+    }
 }
