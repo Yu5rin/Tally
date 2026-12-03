@@ -19,7 +19,12 @@ public sealed class MainForm : Form
     private readonly TextBox _stepsB = new() { Dock = DockStyle.Fill, PlaceholderText = "キー加工（; 区切り）" };
     private readonly ComboBox _mode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly Button _preview = new() { Text = "加工後プレビュー", AutoSize = true };
-    private readonly NumericUpDown _headerRow = new() { Minimum = 1, Maximum = 1000, Value = 1 };
+    private readonly NumericUpDown _headerRowA = new() { Minimum = 1, Maximum = 1000, Value = 1, Width = 60 };
+    private readonly NumericUpDown _headerRowB = new() { Minimum = 1, Maximum = 1000, Value = 1, Width = 60 };
+    private readonly ComboBox _sheetA = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, Enabled = false };
+    private readonly ComboBox _sheetB = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, Enabled = false };
+    private string _sheetsForA = "", _sheetsForB = "";   // シート一覧を作ったときのファイル（同じファイルなら作り直さない）
+    private bool _updatingUi;                            // シートや見出し行を、コードから変えているあいだは読み直さない
     private readonly Button _run = new() { Text = "照合を実行", AutoSize = true, Enabled = false };
     private readonly Button _export = new() { Text = "Excelに出力", AutoSize = true, Enabled = false };
     private readonly Button _merge = new() { Text = "マージ出力…", AutoSize = true, Enabled = false };
@@ -43,7 +48,7 @@ public sealed class MainForm : Form
     private Table? _ranA, _ranB;
     private FileStamp? _ranStampA;   // 照合したときの A のファイルの更新日時と大きさ（マージ前の変更確認用）
     // 読み込み済みのファイルの記録（パス・見出し行・更新日時）。同じなら読み直さない
-    private (string Path, int HeaderRow, FileStamp? Stamp)? _loadedA, _loadedB;
+    private (string Path, int HeaderRow, string? Sheet, FileStamp? Stamp)? _loadedA, _loadedB;
     private FileStamp? _stampA;
     private MatchConfig? _cfg;
     private MatchResult? _result;
@@ -84,10 +89,9 @@ public sealed class MainForm : Form
         Row(1, "ファイルB", _pathB, "キー列(B)", _keyB);
         Row(2, "加工(A)", _stepsA, "一致方式", _mode);
         Row(3, "加工(B)", _stepsB, "", _preview);
+        Row(4, "シート(A)", SideOptions(_sheetA, _headerRowA), "シート(B)", SideOptions(_sheetB, _headerRowB));
 
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 0, 8, 4) };
-        bar.Controls.Add(new Label { Text = "見出し行", AutoSize = true, Margin = new Padding(0, 6, 4, 0) });
-        bar.Controls.Add(_headerRow);
         bar.Controls.Add(_run);
         bar.Controls.Add(_export);
         bar.Controls.Add(_merge);
@@ -116,7 +120,8 @@ public sealed class MainForm : Form
             tb.Leave += (_, _) => TryLoad();
             tb.TextChanged += (_, _) => { if (File.Exists(tb.Text)) TryLoad(); };
         }
-        _headerRow.ValueChanged += (_, _) => TryLoad();
+        foreach (var n in new[] { _headerRowA, _headerRowB }) n.ValueChanged += (_, _) => { if (!_updatingUi) TryLoad(); };
+        foreach (var c in new[] { _sheetA, _sheetB }) c.SelectedIndexChanged += (_, _) => { if (!_updatingUi) TryLoad(); };
         _run.Click += async (_, _) => await RunAsync();
         _export.Click += (_, _) => Export();
         _merge.Click += (_, _) => OpenMerge();
@@ -159,15 +164,60 @@ public sealed class MainForm : Form
         if (dlg.ShowDialog() == DialogResult.OK) target.Text = dlg.FileName;
     }
 
+    /// <summary>シート（Excel のとき）と見出し行を、片側ぶん並べた部品。</summary>
+    private static Control SideOptions(ComboBox sheet, NumericUpDown headerRow)
+    {
+        var p = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0) };
+        p.Controls.Add(sheet);
+        p.Controls.Add(new Label { Text = "見出し行", AutoSize = true, Margin = new Padding(8, 6, 4, 0) });
+        p.Controls.Add(headerRow);
+        return p;
+    }
+
+    /// <summary>ファイルが変わっていたら、そのシート一覧を作り直す。直前に選んでいたシートが、新しいファイルにもあれば保つ（無ければ先頭）。シートを持たない形式（CSV など）は選べなくする。</summary>
+    private void RefreshSheets(string text, ComboBox box, ref string forPath)
+    {
+        var path = FormKit.Clean(text);
+        if (path == forPath) return;
+        forPath = path;
+        IReadOnlyList<string> names;
+        try { names = path.Length > 0 && File.Exists(path) ? SheetChoice.NamesOf(path) : Array.Empty<string>(); }
+        catch { names = Array.Empty<string>(); }   // コピー途中などで読めないときは、読み込み側のエラーで知らせる
+        var (selected, _) = SheetChoice.Pick(names, null, box.SelectedItem as string);
+        _updatingUi = true;
+        try
+        {
+            box.Items.Clear();
+            foreach (var n in names) box.Items.Add(n);
+            box.Enabled = names.Count > 0;
+            box.SelectedItem = selected;
+        }
+        finally { _updatingUi = false; }
+    }
+
+    /// <summary>プリセットで指定されたシートを選ぶ。一覧に無いときはそのシート名を返す（黙って別のシートで照合しないよう、呼び出し側で知らせる）。</summary>
+    private string? ApplySheet(ComboBox box, string? wanted)
+    {
+        var names = box.Items.Cast<string>().ToList();
+        var (selected, missing) = SheetChoice.Pick(names, wanted, box.SelectedItem as string);
+        _updatingUi = true;
+        try { if (selected != null) box.SelectedItem = selected; }
+        finally { _updatingUi = false; }
+        return missing;
+    }
+
     private void TryLoad()
     {
-        var row = (int)_headerRow.Value;
+        RefreshSheets(_pathA.Text, _sheetA, ref _sheetsForA);
+        RefreshSheets(_pathB.Text, _sheetB, ref _sheetsForB);
+        var rowA = (int)_headerRowA.Value; var rowB = (int)_headerRowB.Value;
+        var sheetA = _sheetA.SelectedItem as string; var sheetB = _sheetB.SelectedItem as string;
         try
         {
             var previousKeyB = _keyB.SelectedItem as string;
-            var changedA = LoadSide(_pathA.Text, row, _keyA, ref _a, ref _loadedA, out var stampA);
+            var changedA = LoadSide(_pathA.Text, rowA, sheetA, _keyA, ref _a, ref _loadedA, out var stampA);
             if (changedA) _stampA = stampA;
-            var changedB = LoadSide(_pathB.Text, row, _keyB, ref _b, ref _loadedB, out _);
+            var changedB = LoadSide(_pathB.Text, rowB, sheetB, _keyB, ref _b, ref _loadedB, out _);
             if (!changedA && !changedB) return;   // 何も変わっていなければ、選んだキーも結果も、そのままにする
             _run.Enabled = false; _export.Enabled = false; _merge.Enabled = false;
             if (_a != null && _b != null)
@@ -194,8 +244,8 @@ public sealed class MainForm : Form
         }
     }
 
-    /// <summary>片側のファイルを読み込む。パス・見出し行・更新日時が前回と同じなら読み直さない。読み込めなかったときは、前の表を残さない。戻り値は、状態が変わったか。</summary>
-    private static bool LoadSide(string text, int headerRow, ComboBox key, ref Table? table, ref (string Path, int HeaderRow, FileStamp? Stamp)? loaded, out FileStamp? stamp)
+    /// <summary>片側のファイルを読み込む。パス・見出し行・シート・更新日時が前回と同じなら読み直さない。読み込めなかったときは、前の表を残さない。戻り値は、状態が変わったか。</summary>
+    private static bool LoadSide(string text, int headerRow, string? sheet, ComboBox key, ref Table? table, ref (string Path, int HeaderRow, string? Sheet, FileStamp? Stamp)? loaded, out FileStamp? stamp)
     {
         var path = FormKit.Clean(text);
         stamp = null;
@@ -206,11 +256,11 @@ public sealed class MainForm : Form
             return had;
         }
         stamp = FileStamp.Of(path);
-        var sig = (Path.GetFullPath(path), headerRow, stamp);
+        var sig = (Path.GetFullPath(path), headerRow, sheet, stamp);
         if (table != null && loaded == sig) return false;
         var previousKey = key.SelectedItem as string;
         table = null; loaded = null;   // 読み込みに失敗したときに、前の表が残らないようにする
-        table = TableLoader.Load(path, new LoadOptions { HeaderRow = headerRow });
+        table = TableLoader.Load(path, new LoadOptions { HeaderRow = headerRow, SheetName = sheet });
         loaded = sig;
         key.Items.Clear();
         foreach (var h in table.Headers) key.Items.Add(h);
@@ -436,8 +486,9 @@ public sealed class MainForm : Form
             using var dlg = new SaveFileDialog { Filter = "Tallyプリセット|*.json", InitialDirectory = _presets.Directory, FileName = "新しいプリセット" };
             if (dlg.ShowDialog() != DialogResult.OK) return;
             var name = Path.GetFileNameWithoutExtension(dlg.FileName);
-            var opt = new LoadOptions { HeaderRow = (int)_headerRow.Value };
-            var preset = Preset.FromConfig(name, _a, _b, cfg, opt, opt);
+            var optA = new LoadOptions { HeaderRow = (int)_headerRowA.Value, SheetName = _sheetA.SelectedItem as string };
+            var optB = new LoadOptions { HeaderRow = (int)_headerRowB.Value, SheetName = _sheetB.SelectedItem as string };
+            var preset = Preset.FromConfig(name, _a, _b, cfg, optA, optB);
             _presets.Save(preset); _presetName = name;
             if (!string.Equals(Path.GetDirectoryName(dlg.FileName), _presets.Directory, StringComparison.OrdinalIgnoreCase))
                 _presets.Export(name, dlg.FileName);   // 共有フォルダなど別の場所を選んだ場合は、そこにも書き出す
@@ -456,12 +507,20 @@ public sealed class MainForm : Form
         try
         {
             var p = _presets.Import(dlg.FileName);
-            _headerRow.Value = Math.Clamp(p.HeaderRowA, 1, 1000);
+            // 見出し行とシートはプリセットのとおりに戻して、読み直してからキー列を選ぶ（A・B で別々の指定を保つ）
+            _updatingUi = true;
+            try { _headerRowA.Value = Math.Clamp(p.HeaderRowA, 1, 1000); _headerRowB.Value = Math.Clamp(p.HeaderRowB, 1, 1000); }
+            finally { _updatingUi = false; }
+            RefreshSheets(_pathA.Text, _sheetA, ref _sheetsForA);
+            RefreshSheets(_pathB.Text, _sheetB, ref _sheetsForB);
+            var missing = new[] { ApplySheet(_sheetA, p.SheetA), ApplySheet(_sheetB, p.SheetB) }.Where(m => m != null).ToList();
+            TryLoad();
             _presetPairs = p.Pairs; _presetName = p.Name; _clearPreset.Enabled = true;
             _mode.SelectedIndex = Math.Max(0, _mode.Items.Cast<ModeItem>().ToList().FindIndex(m => m.Mode == p.KeyMode));
             if (p.KeyA.Count > 0) { SelectHeader(_keyA, p.KeyA[0].Column); _stepsA.Text = KeyStepParser.Format(p.KeyA[0].Steps); }
             if (p.KeyB.Count > 0) { SelectHeader(_keyB, p.KeyB[0].Column); _stepsB.Text = KeyStepParser.Format(p.KeyB[0].Steps); }
-            _summary.Text = $"プリセット「{p.Name}」を読み込みました";
+            _summary.Text = $"プリセット「{p.Name}」を読み込みました"
+                + (missing.Count > 0 ? $"　注意: プリセットのシート「{string.Join("」「", missing)}」が見つからないため、別のシートで読み込んでいます" : "");
         }
         catch (Exception ex)
         {
