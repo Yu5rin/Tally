@@ -49,7 +49,8 @@ public static class CliRunner
     public static string ResolvePresetsDir(string baseDir)
     {
         var own = Path.Combine(baseDir, "presets");
-        if (Directory.Exists(own)) return own;
+        // 旧版の PresetStore は読むだけでも空の presets を作っていたため、中身（*.json）があるときだけ採用する
+        if (Directory.Exists(own) && Directory.EnumerateFiles(own, "*.json").Any()) return own;
         var parent = Directory.GetParent(baseDir.TrimEnd('/', '\\'))?.FullName;
         if (parent != null && (Directory.Exists(Path.Combine(parent, "presets")) || File.Exists(Path.Combine(parent, "Tally.exe"))))
             return Path.Combine(parent, "presets");
