@@ -83,7 +83,7 @@ public static class FolderJobRunner
         // 移動しない設定でも二重処理しないよう、処理した組の署名（名前・サイズ・更新日時）を記録する
         var statePath = logPath + ".processed";
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(logPath))!);
-        var seen = File.Exists(statePath) ? File.ReadAllLines(statePath, Encoding.UTF8).ToHashSet() : new HashSet<string>();
+        var seen = File.Exists(statePath) ? SharedFile.ReadAllLines(statePath).ToHashSet() : new HashSet<string>();
         foreach (var (key, a, b) in FindPairs(cfg))
         {
             var sig = Signature(a, b);
@@ -98,7 +98,7 @@ public static class FolderJobRunner
                 try { Directory.CreateDirectory(cfg.ProcessedFolder); Move(a, cfg.ProcessedFolder); Move(b, cfg.ProcessedFolder); }
                 catch (Exception ex) { message += $"（入力の移動に失敗: {ex.Message}）"; }
             }
-            if (r.ExitCode != JobRunner.ExitError) File.AppendAllText(statePath, sig + "\r\n", Encoding.UTF8);
+            if (r.ExitCode != JobRunner.ExitError) SharedFile.AppendLine(statePath, sig);
             var entry = new FolderJobEntry(key, a, b, r with { Message = message });
             done.Add(entry);
             AppendLog(logPath, cfg.Name, entry, t);
@@ -121,7 +121,7 @@ public static class FolderJobRunner
         var status = e.Result.ExitCode switch { 0 => "一致", 1 => "差異あり", _ => "エラー" };
         // 項目の区切り（タブ）や行の区切りがメッセージに入っても、1件1行の形が崩れないようにする
         static string F(string x) => Regex.Replace(x ?? "", @"[\t\r\n]+", " ");
-        File.AppendAllText(logPath, $"{t:yyyy-MM-dd HH:mm:ss}\t{F(job)}\t{status}\t{F(Path.GetFileName(e.FileA))}\t{F(Path.GetFileName(e.FileB))}\t{F(e.Result.Message)}\r\n", Encoding.UTF8);
+        SharedFile.AppendLine(logPath, $"{t:yyyy-MM-dd HH:mm:ss}\t{F(job)}\t{status}\t{F(Path.GetFileName(e.FileA))}\t{F(Path.GetFileName(e.FileB))}\t{F(e.Result.Message)}");
     }
 
     private static void Move(string file, string folder)
@@ -143,4 +143,37 @@ public static class FolderJobRunner
         new("^" + Regex.Escape(pattern).Replace("\\*", "(.*)") + "$", RegexOptions.IgnoreCase);
 
     private static string Sanitize(string s) => string.Concat(s.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+}
+
+/// <summary>全ジョブで共有する実行ログと処理済み記録の読み書き。別のプロセス（常駐・スケジュール実行）が同時に追記しても失敗しないよう、共有して開き、一時的な共有違反は少し待って繰り返す。</summary>
+public static class SharedFile
+{
+    public static string[] ReadAllLines(string path)
+    {
+        for (var i = 0; ; i++)
+        {
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var sr = new StreamReader(fs, Encoding.UTF8);
+                return sr.ReadToEnd().Split('\n').Select(x => x.TrimEnd('\r')).Where(x => x.Length > 0).ToArray();
+            }
+            catch (IOException) when (i < 5) { Thread.Sleep(100); }
+        }
+    }
+
+    public static void AppendLine(string path, string line)
+    {
+        for (var i = 0; ; i++)
+        {
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                var bytes = new UTF8Encoding(fs.Length == 0).GetPreamble().Concat(Encoding.UTF8.GetBytes(line + "\r\n")).ToArray();
+                fs.Write(bytes, 0, bytes.Length);   // 1回の書き込みにして、行の途中で他のプロセスの行が混ざらないようにする
+                return;
+            }
+            catch (IOException) when (i < 5) { Thread.Sleep(100); }
+        }
+    }
 }
