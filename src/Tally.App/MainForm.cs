@@ -76,6 +76,7 @@ public sealed class MainForm : Form
         Text = "Tally 表突合";
         Width = 1100; Height = 760;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? Icon; } catch { /* アイコンが取れなくても動作に影響しない */ }
+        FormKit.RememberPlacement(this, "メイン");
 
         foreach (var (label, m) in new[] { ("完全一致", KeyMatchMode.Exact), ("前方一致", KeyMatchMode.Prefix), ("後方一致", KeyMatchMode.Suffix), ("部分一致", KeyMatchMode.Contains) })
             _mode.Items.Add(new ModeItem(label, m));

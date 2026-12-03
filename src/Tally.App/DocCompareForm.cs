@@ -43,6 +43,7 @@ public sealed class DocCompareForm : Form
         Width = 1200; Height = 800;
         KeyPreview = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { /* アイコン取得に失敗しても動作に影響しない */ }
+        FormKit.RememberPlacement(this, "文書比較");
 
         var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, Padding = new Padding(4) };
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));

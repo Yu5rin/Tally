@@ -28,7 +28,7 @@ public sealed class FolderCompareForm : Form
     {
         Text = "Tally - フォルダ比較";
         Width = 1000; Height = 650;
-        FormKit.SetIcon(this);
+        FormKit.SetIcon(this); FormKit.RememberPlacement(this, "フォルダ比較");
         FormKit.EnableDrop(_pathA); FormKit.EnableDrop(_pathB);
 
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(4) };

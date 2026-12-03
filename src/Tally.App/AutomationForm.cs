@@ -39,7 +39,7 @@ public sealed class AutomationForm : Form
     {
         Text = "Tally - 自動実行（フォルダ監視）";
         Width = 1100; Height = 640;
-        FormKit.SetIcon(this);
+        FormKit.SetIcon(this); FormKit.RememberPlacement(this, "自動実行");
         foreach (var h in new[] { "有効", "ジョブ名", "監視フォルダ", "プリセット", "通知", "スケジュール", "待ち", "最終実行", "最終結果" }) _grid.Columns.Add(h, h);
         _grid.CellValueNeeded += (_, e) =>
         {
