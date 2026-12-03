@@ -42,8 +42,11 @@ public sealed class MainForm : Form
     private List<PresetPair>? _presetPairs;
     private readonly PresetStore _presets = new(Path.Combine(AppContext.BaseDirectory, "presets"));
 
+    private readonly UpdateController _update;
+
     public MainForm()
     {
+        _update = new UpdateController(this);
         Text = "Tally 表突合";
         Width = 1100; Height = 760;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? Icon; } catch { /* アイコンが取れなくても動作に影響しない */ }
@@ -83,6 +86,8 @@ public sealed class MainForm : Form
         Controls.Add(_detail);
         Controls.Add(bar);
         Controls.Add(top);
+        BuildMenu();
+        Shown += async (_, _) => await _update.CheckOnStartupAsync();
 
         foreach (var tb in new[] { _pathA, _pathB })
         {
@@ -195,6 +200,24 @@ public sealed class MainForm : Form
                 cfg.Pairs.Add(new ColumnPair { ColA = i, ColB = j, Name = a.Headers[i] });
         }
         return cfg;
+    }
+
+    private void BuildMenu()
+    {
+        var auto = new ToolStripMenuItem("起動時に更新を確認する") { CheckOnClick = true, Checked = _update.Settings.CheckUpdatesOnStartup };
+        auto.CheckedChanged += (_, _) => _update.SetCheckOnStartup(auto.Checked);
+        var check = new ToolStripMenuItem("更新を確認(&U)");
+        check.Click += async (_, _) => await _update.CheckManuallyAsync();
+        var fromZip = new ToolStripMenuItem("zipファイルから更新(&Z)…");
+        fromZip.Click += (_, _) => _update.UpdateFromZip();
+        var about = new ToolStripMenuItem("バージョン情報");
+        about.Click += (_, _) => MessageBox.Show(this, $"Tally {UpdateController.Current}\n通信は、更新の確認とダウンロードのときだけ GitHub に対して行います。", "バージョン情報");
+        var help = new ToolStripMenuItem("ヘルプ(&H)");
+        help.DropDownItems.AddRange(new ToolStripItem[] { check, fromZip, auto, new ToolStripSeparator(), about });
+        var menu = new MenuStrip { Dock = DockStyle.Top };
+        menu.Items.Add(help);
+        MainMenuStrip = menu;
+        Controls.Add(menu);
     }
 
     private void ShowPreview()
