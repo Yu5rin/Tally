@@ -10,7 +10,7 @@ internal static class Program
         if (args.Any(a => a.Equals("/tray", StringComparison.OrdinalIgnoreCase)))
         {
             // 常駐は1ユーザーにつき1つだけ（二重に監視して同じ組を処理しない）
-            using var single = new Mutex(true, @"Local\Tally.Tray", out var first);
+            using var single = new Mutex(true, TrayCoordination.MutexName, out var first);
             if (!first) return;
             Application.Run(new TrayContext());
             return;

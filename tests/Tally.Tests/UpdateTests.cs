@@ -109,6 +109,17 @@ public sealed class UpdateTests : IDisposable
     }
 
     [Fact]
+    public void 差し替えスクリプトは_常駐やCLIの終了も待ち_結果をファイルに書き_常駐を再開できる()
+    {
+        var s = UpdateInstaller.BuildApplyScript(1234, @"C:\tmp\st", @"C:\T", restartTray: true);
+        Assert.Contains("Get-Process -Name 'Tally','tally-cli'", s);   // 掴んでいるプロセスの終了を待つ
+        Assert.Contains(UpdateInstaller.ResultFileName, s);
+        Assert.Contains("Finish $false", s); Assert.Contains("Finish $true", s);
+        Assert.Contains("-ArgumentList '/tray'", s);
+        Assert.DoesNotContain("-ArgumentList '/tray'", UpdateInstaller.BuildApplyScript(1234, @"C:\tmp\st", @"C:\T"));
+    }
+
+    [Fact]
     public void 設定は保存読込でき_壊れていれば既定値に戻る()
     {
         Assert.True(new AppSettings().CheckUpdatesOnStartup);

@@ -16,5 +16,6 @@
     <!-- PDFの左右対比に使う日本語フォント（IPAゴシック。IPAフォントライセンスv1.0。PDFには使った文字だけを埋め込む） -->
     <EmbeddedResource Include="Fonts\ipag.ttf" LogicalName="Tally.Fonts.ipag.ttf" />
     <None Include="Fonts\*.txt" CopyToOutputDirectory="PreserveNewest" Link="licenses\%(Filename)%(Extension)" />
+    <None Include="Licenses\*.txt" CopyToOutputDirectory="PreserveNewest" Link="licenses\%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
