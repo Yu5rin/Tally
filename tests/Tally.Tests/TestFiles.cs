@@ -56,15 +56,32 @@ internal static class TestFiles
     public static W.Paragraph Para(string text) => new(new W.Run(new W.Text(text) { Space = SpaceProcessingModeValues.Preserve }));
 
     /// <summary>スライドごとに (タイトル, 本文) と、任意で表・ノート・位置を持つpptx。</summary>
-    public static void Pptx(string path, params (string Title, string Body, string? Notes)[] slides)
+    public static void Pptx(string path, params (string Title, string Body, string? Notes)[] slides) => Pptx(path, false, slides);
+
+    public static void Pptx(string path, bool withLayout, params (string Title, string Body, string? Notes)[] slides)
     {
         using var pd = PresentationDocument.Create(path, PresentationDocumentType.Presentation);
         var pp = pd.AddPresentationPart();
         pp.Presentation = new P.Presentation(new P.SlideIdList());
         uint id = 256;
+        SlideLayoutPart? layout = null;
+        if (withLayout)
+        {
+            var master = pp.AddNewPart<SlideMasterPart>();
+            layout = master.AddNewPart<SlideLayoutPart>();
+            layout.AddPart(master);
+            master.SlideMaster = new P.SlideMaster(new P.CommonSlideData(new P.ShapeTree(
+                new P.NonVisualGroupShapeProperties(new P.NonVisualDrawingProperties { Id = 1, Name = "" }, new P.NonVisualGroupShapeDrawingProperties(), new P.ApplicationNonVisualDrawingProperties()),
+                new P.GroupShapeProperties())),
+                new P.ColorMap { Background1 = A.ColorSchemeIndexValues.Light1, Text1 = A.ColorSchemeIndexValues.Dark1, Background2 = A.ColorSchemeIndexValues.Light2, Text2 = A.ColorSchemeIndexValues.Dark2, Accent1 = A.ColorSchemeIndexValues.Accent1, Accent2 = A.ColorSchemeIndexValues.Accent2, Accent3 = A.ColorSchemeIndexValues.Accent3, Accent4 = A.ColorSchemeIndexValues.Accent4, Accent5 = A.ColorSchemeIndexValues.Accent5, Accent6 = A.ColorSchemeIndexValues.Accent6, Hyperlink = A.ColorSchemeIndexValues.Hyperlink, FollowedHyperlink = A.ColorSchemeIndexValues.FollowedHyperlink });
+            layout.SlideLayout = new P.SlideLayout(new P.CommonSlideData(new P.ShapeTree(
+                new P.NonVisualGroupShapeProperties(new P.NonVisualDrawingProperties { Id = 1, Name = "" }, new P.NonVisualGroupShapeDrawingProperties(), new P.ApplicationNonVisualDrawingProperties()),
+                new P.GroupShapeProperties())));
+        }
         foreach (var (title, body, notes) in slides)
         {
             var sp = pp.AddNewPart<SlidePart>();
+            if (layout != null) sp.AddPart(layout);
             var tree = new P.ShapeTree(
                 new P.NonVisualGroupShapeProperties(new P.NonVisualDrawingProperties { Id = 1, Name = "" }, new P.NonVisualGroupShapeDrawingProperties(), new P.ApplicationNonVisualDrawingProperties()),
                 new P.GroupShapeProperties());
