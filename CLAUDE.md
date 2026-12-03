@@ -1,6 +1,6 @@
 # Tally 開発ルール
 
-仕様は `docs/仕様書.md`（v0.2）。開発フェーズは仕様書の「開発フェーズ」に従う。Phase 1〜5 のエンジンと、Phase 6 のうち OCR・.doc/.ppt・フォルダ比較・3表照合・更新機能まで実装済み。文書比較の画面（`DocCompareForm`、Core の `DocumentComparison` を呼ぶ）も実装済み。PDF左右対比出力（`PdfSideBySide`、IPAゴシックを埋め込み）も実装済み。メール下書きは対象外。画面は「ツール」メニューに、文書比較・フォルダ比較・数式比較・単体チェック・3表照合を実装済み（`FormKit` に共通部品、画面のロジックは Core の `CheckRuleBuilder` などに置く）。履歴（`HistoryForm`、保存先は exe の隣の `history/history.db`）・確認済み/メモ・マージ出力（`MergeForm`）の画面も実装済み。フォルダ監視の常駐・通知・スケジューラ登録は未実装。SQLite の接続はスレッドを跨いで共有せず、バックグラウンドでは別の接続を開く。
+仕様は `docs/仕様書.md`（v0.2）。開発フェーズは仕様書の「開発フェーズ」に従う。Phase 1〜5 のエンジンと、Phase 6 のうち OCR・.doc/.ppt・フォルダ比較・3表照合・更新機能まで実装済み。文書比較の画面（`DocCompareForm`、Core の `DocumentComparison` を呼ぶ）も実装済み。PDF左右対比出力（`PdfSideBySide`、IPAゴシックを埋め込み）も実装済み。メール下書きは対象外。画面は「ツール」メニューに、文書比較・フォルダ比較・数式比較・単体チェック・3表照合を実装済み（`FormKit` に共通部品、画面のロジックは Core の `CheckRuleBuilder` などに置く）。履歴（`HistoryForm`、保存先は exe の隣の `history/history.db`）・確認済み/メモ・マージ出力（`MergeForm`）の画面も実装済み。フォルダ監視の自動実行（`AutomationForm`・`TrayContext`、`Tally.exe /tray`）も実装済み。ジョブは exe の隣の `jobs/` に置き、Core の `JobRegistry`・`JobCycle`・`Scheduling` を呼ぶ。`schtasks.exe`・自動起動（HKCU Run）は `Tally.Windows` に置く。SQLite の接続はスレッドを跨いで共有せず、バックグラウンドでは別の接続を開く。
 
 ## 構成
 - `src/Tally.Core`: UIに依存しないエンジン（読み込み・正規化・照合・Excel出力）。画面版・CLI版・フォルダ監視で共通利用する。

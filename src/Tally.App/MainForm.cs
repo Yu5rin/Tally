@@ -253,6 +253,8 @@ public sealed class MainForm : Form
             new ToolStripSeparator(),
             Tool("単体チェック(&C)…", () => new CheckForm()),
             Tool("3表以上の照合(&3)…", () => new MultiMatchForm()),
+            new ToolStripSeparator(),
+            Tool("自動実行・フォルダ監視(&A)…", () => new AutomationForm()),
         });
         var menu = new MenuStrip { Dock = DockStyle.Top };
         menu.Items.Add(tools);
