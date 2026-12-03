@@ -164,21 +164,23 @@ public sealed class CheckForm : Form
     private void SaveRules()
     {
         if (BuildRules() is not { } rules) return;
-        var dest = FormKit.SaveAs(this, "チェックルール|*.json", "チェックルール.json", new[] { _table?.SourcePath ?? "" });
+        if (_table == null) { FormKit.Warn(this, "先にチェック対象の表ファイルを選んでください。"); return; }
+        var dest = FormKit.SaveAs(this, "チェックルール|*.json", "チェックルール.json", new[] { _table.SourcePath });
         if (dest == null) return;
-        try { CheckRuleBuilder.Save(dest, rules); _summary.Text = "ルールを保存しました: " + dest; }
+        try { CheckRuleBuilder.Save(dest, rules, _table.Headers); _summary.Text = "ルールを保存しました: " + dest; }
         catch (Exception ex) { FormKit.Warn(this, ex.Message, "保存できませんでした"); }
     }
 
     private void LoadRules()
     {
-        // 保存したルールは列を番号で持つため、見出し名で表示できるよう、先に表を読み込んでおく
+        // 保存したルールは列を見出し名で持つので、当てはめる表を先に読み込んでおく
         if (_table == null) { FormKit.Warn(this, "先にチェック対象の表ファイルを選んでください。"); return; }
         using var dlg = new OpenFileDialog { Filter = "チェックルール|*.json|すべて|*.*" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            var rules = CheckRuleBuilder.Load(dlg.FileName);
+            var loaded = CheckRuleBuilder.Load(dlg.FileName, _table.Headers);
+            var rules = loaded.Rules;
             var headers = _table.Headers;
             _rules.Rows.Clear();
             foreach (var r in rules)
@@ -187,6 +189,8 @@ public sealed class CheckForm : Form
                 _rules.Rows.Add(CheckRuleBuilder.Label(s.Type), s.Columns, s.Param);
             }
             _summary.Text = $"{rules.Count} 件のルールを読み込みました";
+            if (loaded.LegacyColumnNumbers)
+                FormKit.Warn(this, "古い形式（列の番号で保存）のルールです。いまの表の同じ番号の列に当てはめました。列の並びが違う表では別の列になるため、一覧の列名を必ず確かめてください。保存し直すと、列名で保存されます。", "ルールの列を確かめてください");
         }
         catch (Exception ex) { FormKit.Warn(this, ex.Message, "読み込めませんでした"); }
     }

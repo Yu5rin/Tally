@@ -45,6 +45,18 @@ public static class JobRunner
 /// <summary>コマンドライン: tally-cli /preset 名前 /a A.xlsx /b B.xlsx /out 結果.xlsx [/presets フォルダ]</summary>
 public static class CliRunner
 {
+    /// <summary>プリセットの既定の場所。配布 zip では CLI は cli フォルダにあり、画面（Tally.exe）が保存するプリセットは親フォルダの presets にあるため、そちらを使う。</summary>
+    public static string ResolvePresetsDir(string baseDir)
+    {
+        var own = Path.Combine(baseDir, "presets");
+        // 旧版の PresetStore は読むだけでも空の presets を作っていたため、中身（*.json）があるときだけ採用する
+        if (Directory.Exists(own) && Directory.EnumerateFiles(own, "*.json").Any()) return own;
+        var parent = Directory.GetParent(baseDir.TrimEnd('/', '\\'))?.FullName;
+        if (parent != null && (Directory.Exists(Path.Combine(parent, "presets")) || File.Exists(Path.Combine(parent, "Tally.exe"))))
+            return Path.Combine(parent, "presets");
+        return own;
+    }
+
     public static int Run(string[] args, TextWriter output, TextWriter error, string defaultPresetsDir)
     {
         var o = Parse(args);
@@ -59,6 +71,8 @@ public static class CliRunner
             try
             {
                 var cfg = FolderJobConfig.Load(jobFile);
+                // 画面で「無効」にしたジョブは、スケジュール実行でも動かさない（/force で実行できる）
+                if (!cfg.Enabled && !o.ContainsKey("force")) { output.WriteLine($"ジョブ「{cfg.Name}」は無効のため、実行を見送りました。"); return JobRunner.ExitOk; }
                 var presetsDir = o.GetValueOrDefault("presets") ?? defaultPresetsDir;
                 var log = o.GetValueOrDefault("log") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(jobFile))!, "tally-log.tsv");
                 var done = FolderJobRunner.ProcessOnce(cfg, presetsDir, log);
@@ -66,6 +80,7 @@ public static class CliRunner
                 if (done.Count == 0) output.WriteLine("処理対象の組はありません。");
                 return done.Count == 0 ? JobRunner.ExitOk : done.Max(d => d.Result.ExitCode);
             }
+            catch (JobBusyException ex) { output.WriteLine(ex.Message); return JobRunner.ExitOk; }   // 常駐が処理中の見送りは失敗ではない
             catch (Exception ex) { error.WriteLine("エラー: " + ex.Message); return JobRunner.ExitError; }
         }
         var missing = new[] { "preset", "a", "b", "out" }.Where(k => !o.ContainsKey(k)).ToList();

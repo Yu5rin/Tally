@@ -49,13 +49,14 @@ public sealed class ScreenSupportTests : IDisposable
     {
         var specs = new[] { new CheckRuleSpec("duplicate", "品番", ""), new CheckRuleSpec("length", "品番", "8"), new CheckRuleSpec("range", "数量", "0~100"),
             new CheckRuleSpec("range", "日付", "2020/1/1~2030/12/31"), new CheckRuleSpec("allowed", "区分", "A、B") };
-        CheckRuleBuilder.Save(P("rules.json"), specs.Select(s => CheckRuleBuilder.Build(s, H)).ToList());
-        var back = CheckRuleBuilder.Load(P("rules.json"));
+        CheckRuleBuilder.Save(P("rules.json"), specs.Select(s => CheckRuleBuilder.Build(s, H)).ToList(), H);
+        var back = CheckRuleBuilder.Load(P("rules.json"), H).Rules;
         Assert.Equal(5, back.Count);
         var again = back.Select(r => CheckRuleBuilder.Describe(r, H)).ToList();
         Assert.Equal(specs.Select(s => (s.Type, s.Columns)), again.Select(s => (s.Type, s.Columns)));
         Assert.Equal("0~100", again[2].Param); Assert.Equal("2020/1/1~2030/12/31", again[3].Param);
-        Assert.Contains("\"Length\": 8", File.ReadAllText(P("rules.json")));
+        Assert.Contains("品番", File.ReadAllText(P("rules.json")));   // 列は見出し名で保存される
+        Assert.DoesNotContain("\"Column\"", File.ReadAllText(P("rules.json")));
     }
 
     [Fact]
@@ -79,7 +80,7 @@ public sealed class ScreenSupportTests : IDisposable
     public void typeが先頭にないルールJSONは_日本語の案内で拒否する()
     {
         File.WriteAllText(P("bad.json"), "[{\"Column\":0,\"type\":\"length\",\"Length\":3}]");
-        var ex = Assert.Throws<FormatException>(() => CheckRuleBuilder.Load(P("bad.json")));
+        var ex = Assert.Throws<FormatException>(() => CheckRuleBuilder.Load(P("bad.json"), new[] { "a" }));
         Assert.Contains("type", ex.Message);
     }
 

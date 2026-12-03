@@ -101,7 +101,7 @@ public static class CheckRuleBuilder
             LengthRule l => new("length", H(l.Column), l.Length.ToString(CultureInfo.InvariantCulture)),
             FormatMixRule f => new("formatMix", H(f.Column), ""),
             RangeRule g when g.DateMin != null || g.DateMax != null =>
-                new("range", H(g.Column), $"{g.DateMin:yyyy/M/d}~{g.DateMax:yyyy/M/d}"),
+                new("range", H(g.Column), string.Create(CultureInfo.InvariantCulture, $"{g.DateMin:yyyy/M/d}~{g.DateMax:yyyy/M/d}")),
             RangeRule g => new("range", H(g.Column), $"{g.Min?.ToString(CultureInfo.InvariantCulture)}~{g.Max?.ToString(CultureInfo.InvariantCulture)}"),
             AllowedListRule a => new("allowed", H(a.Column), string.Join("、", a.Allowed)),
             OutlierRule o => new("outlier", H(o.Column), o.Sigma.ToString(CultureInfo.InvariantCulture)),
@@ -115,12 +115,34 @@ public static class CheckRuleBuilder
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,   // 日本語を読める形で保存
     };
 
-    public static void Save(string path, IReadOnlyList<CheckRule> rules) =>
-        File.WriteAllText(path, JsonSerializer.Serialize(rules.ToList(), Json));
-
-    public static List<CheckRule> Load(string path)
+    /// <summary>保存形式の版。2 以降は、列を見出し名で持つ（列の並びが変わった表でも、同じ列を検査する）。</summary>
+    private sealed class RuleFile
     {
-        try { return JsonSerializer.Deserialize<List<CheckRule>>(File.ReadAllText(path), Json) ?? new(); }
+        public int Version { get; set; } = 2;
+        public List<CheckRuleSpec> Rules { get; set; } = new();
+    }
+
+    /// <summary>ルールを、見出し名で保存する。</summary>
+    public static void Save(string path, IReadOnlyList<CheckRule> rules, IReadOnlyList<string> headers)
+    {
+        var file = new RuleFile { Rules = rules.Select(r => Describe(r, headers)).ToList() };
+        File.WriteAllText(path, JsonSerializer.Serialize(file, Json));
+    }
+
+    /// <summary>読み込んだルールと、古い形式（列番号で保存）だったか。</summary>
+    public sealed record LoadResult(List<CheckRule> Rules, bool LegacyColumnNumbers);
+
+    /// <summary>ルールを読む。見出し名の形式は、いまの表の見出しに当てはめ、無い列があればエラーにする。古い形式（列番号）も読めるが、並びが違う表では別の列になるため、呼び出し側で確認を促す。</summary>
+    public static LoadResult Load(string path, IReadOnlyList<string> headers)
+    {
+        try
+        {
+            var text = File.ReadAllText(path);
+            if (text.TrimStart().StartsWith("["))
+                return new LoadResult(JsonSerializer.Deserialize<List<CheckRule>>(text, Json) ?? new(), true);
+            var file = JsonSerializer.Deserialize<RuleFile>(text, Json) ?? new();
+            return new LoadResult(file.Rules.Select(r => Build(r, headers)).ToList(), false);
+        }
         catch (Exception ex) when (ex is NotSupportedException || ex is JsonException)
         {
             throw new FormatException("ルールの保存形式が正しくありません（種類を表す type が各ルールの先頭に必要です）: " + ex.Message);
