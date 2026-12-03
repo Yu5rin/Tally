@@ -1,5 +1,8 @@
 using System.Reflection;
 using PdfSharp.Fonts;
+using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.Fonts.TrueType;
+using UglyToad.PdfPig.Fonts.TrueType.Parser;
 
 namespace Tally.Core.DocOutput;
 
@@ -20,6 +23,27 @@ internal sealed class PdfFonts : IFontResolver
             try { GlobalFontSettings.FontResolver = new PdfFonts(); }
             catch (InvalidOperationException) when (GlobalFontSettings.FontResolver is PdfFonts) { }
             _installed = true;
+        }
+    }
+
+    /// <summary>埋め込みフォントに字形が無い文字の代わりに出す文字（ゲタ）。</summary>
+    public const string Missing = "〓";
+    private static TrueTypeFont? _parsed;
+    private static readonly Dictionary<int, bool> HasCache = new();
+
+    /// <summary>埋め込みフォントに、その文字（Unicode コードポイント）の字形があるか。</summary>
+    public static bool HasGlyph(int codePoint)
+    {
+        lock (Gate)
+        {
+            if (HasCache.TryGetValue(codePoint, out var ok)) return ok;
+            if (_parsed == null)
+            {
+                var bytes = new PdfFonts().GetFont(Family)!;
+                _parsed = TrueTypeFontParser.Parse(new TrueTypeDataBytes(new MemoryInputBytes(bytes)));
+            }
+            ok = _parsed.TableRegister.CMapTable.TryGetGlyphIndex(codePoint, out var idx) && idx != 0;
+            return HasCache[codePoint] = ok;
         }
     }
 

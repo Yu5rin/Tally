@@ -33,40 +33,54 @@ public static class PdfSideBySide
         var xLoc = Margin + ColNo; var xOld = xLoc + ColLoc; var xNew = xOld + textCol;
 
         PdfPage? page = null; XGraphics? g = null; double y = 0; int pageNo = 0;
-        var widths = new Dictionary<char, double>();
+        var widths = new Dictionary<string, double>();
         using var measure = XGraphics.CreateMeasureContext(new XSize(PageW, PageH), XGraphicsUnit.Point, XPageDirection.Downwards);
-        double W(char c)
+        double W(string c)
         {
-            if (!widths.TryGetValue(c, out var w)) widths[c] = w = measure.MeasureString(c.ToString(), font, XStringFormats.TopLeft).Width;
+            if (!widths.TryGetValue(c, out var w)) widths[c] = w = measure.MeasureString(c, font, XStringFormats.TopLeft).Width;
             return w;
         }
 
-        void NewPage(bool first)
+        var limit = PageH - Margin - 14;
+        void StartPage()
         {
             g?.Dispose();
             page = doc.AddPage(); page.Width = XUnit.FromPoint(PageW); page.Height = XUnit.FromPoint(PageH);
             g = XGraphics.FromPdfPage(page); pageNo++;
             y = Margin;
-            if (first)
-            {
-                g.DrawString("新旧対比", big, XBrushes.Black, new XPoint(Margin, y + 14));
-                y += 24;
-                g.DrawString($"旧版: {model.OldName}（更新 {model.OldModified:yyyy/MM/dd HH:mm}）", font, XBrushes.Black, new XPoint(Margin, y + 10)); y += 15;
-                g.DrawString($"新版: {model.NewName}（更新 {model.NewModified:yyyy/MM/dd HH:mm}）", font, XBrushes.Black, new XPoint(Margin, y + 10)); y += 15;
-                g.DrawString($"比較日時: {model.ComparedAt:yyyy/MM/dd HH:mm}　" + string.Join("　", model.Counts.Select(c => $"{c.Key} {c.Value}")), font, XBrushes.Black, new XPoint(Margin, y + 10)); y += 17;
-                foreach (var w in model.Warnings)
-                    foreach (var l in Wrap(new List<ReportRun> { new("⚠ " + w, RunMark.Plain) }, bodyW, W))
-                    { Draw(g, l, Margin, y, font, style, XColors.DarkRed); y += LineH; }
-                if (model.Warnings.Count > 0) y += 4;
-                g.DrawString("追加＝青の下線　削除＝赤の取り消し線　移動＝緑", small, XBrushes.Gray, new XPoint(Margin, y + 8)); y += 14;
-            }
-            // 列見出し
-            g.DrawRectangle(new XSolidBrush(XColor.FromArgb(0xE8, 0xE8, 0xE8)), Margin, y, bodyW, LineH + 2);
+        }
+        void ColHeader()
+        {
+            if (y + LineH + 2 > limit) StartPage();
+            g!.DrawRectangle(new XSolidBrush(XColor.FromArgb(0xE8, 0xE8, 0xE8)), Margin, y, bodyW, LineH + 2);
             g.DrawString("No", font, XBrushes.Black, new XPoint(Margin + 3, y + 10));
             g.DrawString("種別・場所", font, XBrushes.Black, new XPoint(xLoc + 3, y + 10));
             g.DrawString("旧版", font, XBrushes.Black, new XPoint(xOld + 3, y + 10));
             g.DrawString("新版", font, XBrushes.Black, new XPoint(xNew + 3, y + 10));
             y += LineH + 2;
+        }
+        void NewPage(bool first)
+        {
+            StartPage();
+            if (first)
+            {
+                g!.DrawString("新旧対比", big, XBrushes.Black, new XPoint(Margin, y + 14));
+                y += 24;
+                g.DrawString($"旧版: {model.OldName}（更新 {model.OldModified:yyyy/MM/dd HH:mm}）", font, XBrushes.Black, new XPoint(Margin, y + 10)); y += 15;
+                g.DrawString($"新版: {model.NewName}（更新 {model.NewModified:yyyy/MM/dd HH:mm}）", font, XBrushes.Black, new XPoint(Margin, y + 10)); y += 15;
+                g.DrawString($"比較日時: {model.ComparedAt:yyyy/MM/dd HH:mm}　" + string.Join("　", model.Counts.Select(c => $"{c.Key} {c.Value}")), font, XBrushes.Black, new XPoint(Margin, y + 10)); y += 17;
+                foreach (var w in model.Warnings)
+                    foreach (var l in Wrap(new List<ReportRun> { new("【警告】" + w, RunMark.Plain) }, bodyW, W))
+                    {
+                        // 警告が多くてもページの外に出さない。足りなければ次のページへ続ける
+                        if (y + LineH > limit) StartPage();
+                        Draw(g!, l, Margin, y, font, style, XColors.DarkRed); y += LineH;
+                    }
+                if (model.Warnings.Count > 0) y += 4;
+                if (y + 14 > limit) StartPage();
+                g!.DrawString("追加＝青の下線　削除＝赤の取り消し線　移動＝緑", small, XBrushes.Gray, new XPoint(Margin, y + 8)); y += 14;
+            }
+            ColHeader();
         }
 
         NewPage(true);
@@ -83,7 +97,7 @@ public static class PdfSideBySide
             var top = y;
             for (var i = 0; i < total; i++)
             {
-                if (y + LineH + 3 > PageH - Margin - 14)
+                if (y + LineH + 3 > limit)
                 {
                     DrawFrame(g!, top, y, xLoc, xOld, xNew, bodyW);
                     NewPage(false); top = y;
@@ -143,7 +157,7 @@ public static class PdfSideBySide
         XColor.FromArgb(Convert.ToInt32(hex[..2], 16), Convert.ToInt32(hex.Substring(2, 2), 16), Convert.ToInt32(hex.Substring(4, 2), 16));
 
     /// <summary>文字の塊を、指定の幅で折り返した行に分ける。日本語は任意の文字の間で折り返す。</summary>
-    private static List<Line> Wrap(IReadOnlyList<ReportRun> runs, double width, Func<char, double> w)
+    private static List<Line> Wrap(IReadOnlyList<ReportRun> runs, double width, Func<string, double> w)
     {
         var lines = new List<Line>(); var cur = new Line();
         void Break() { lines.Add(cur); cur = new Line(); }
@@ -155,10 +169,12 @@ public static class PdfSideBySide
                 if (sb.Length == 0) return;
                 cur.Segs.Add(new Seg(sb.ToString(), run.Mark, sw)); cur.Width += sw; sb.Clear(); sw = 0;
             }
-            foreach (var c in run.Text.Replace("\r\n", "\n"))
+            foreach (var rune in run.Text.Replace("\r\n", "\n").EnumerateRunes())
             {
-                if (c == '\n') { Flush(); Break(); continue; }
-                if (c < ' ') continue;
+                if (rune.Value == '\n') { Flush(); Break(); continue; }
+                if (rune.Value < ' ') continue;
+                // 埋め込みフォントに無い文字は、欠けたり化けたりしないよう「〓」に置き換える（原本で確認してもらう）
+                var c = PdfFonts.HasGlyph(rune.Value) ? rune.ToString() : PdfFonts.Missing;
                 var cw = w(c);
                 if (cur.Width + sw + cw > width && (cur.Width + sw) > 0) { Flush(); Break(); }
                 sb.Append(c); sw += cw;

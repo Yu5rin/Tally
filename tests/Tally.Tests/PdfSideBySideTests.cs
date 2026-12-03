@@ -64,4 +64,39 @@ public sealed class PdfSideBySideTests : IDisposable
         DocumentComparison.Run(P("o.pptx"), P("n.pptx")).Export(ExportFormat.PdfSideBySide, P("b.pdf"));
         Assert.Contains("ロードマップ", AllText(P("b.pdf")));
     }
+
+    private static ReportModel Model(IEnumerable<string> warnings, params ReportRow[] rows) => new()
+    {
+        OldName = "旧.pdf", NewName = "新.pdf", OldModified = new DateTime(2026, 1, 1), NewModified = new DateTime(2026, 1, 2), ComparedAt = new DateTime(2026, 1, 3),
+        Counts = new() { ["追加"] = rows.Length }, Rows = rows.ToList(), Warnings = warnings.ToList(),
+    };
+
+    [Fact]
+    public void 警告が多くてもページの外に出さず_次のページへ続ける()
+    {
+        var warns = Enumerable.Range(1, 80).Select(i => $"旧版: ページ{i}は文字認識できませんでした");
+        PdfSideBySide.Write(P("w.pdf"), Model(warns, new ReportRow { No = 1, Kind = "追加", Location = "本文", New = new() { new ReportRun("追加行", RunMark.Insert) } }));
+        using var d = PdfDocument.Open(P("w.pdf"));
+        Assert.True(d.NumberOfPages >= 2);
+        foreach (var page in d.GetPages())
+            foreach (var l in page.Letters)
+                Assert.True(l.GlyphRectangle.Bottom >= 0 && l.GlyphRectangle.Top <= page.Height, $"ページの外に描かれた文字: {l.Value}");
+        var t = string.Concat(d.GetPages().Select(p => p.Text));
+        Assert.Contains("ページ80", t);
+        Assert.Contains("種別・場所", t);
+    }
+
+    [Fact]
+    public void フォントに無い文字は_ゲタに置き換えて_警告の印も豆腐にしない()
+    {
+        var m = Model(new[] { "旧版: ページ1" }, new ReportRow { No = 1, Kind = "変更", Location = "本文", Old = new() { new ReportRun("😀𠮷 abc ①", RunMark.Delete) }, New = new() { new ReportRun("𩸽を食べる", RunMark.Insert) } });
+        PdfSideBySide.Write(P("g.pdf"), m);
+        var t = AllText(P("g.pdf"));
+        Assert.False(t.Contains((char)0), "字形が無い文字が欠けたまま出ている");
+        Assert.False(t.Contains((char)0xFFFD), "化けた文字が出ている");
+        Assert.Contains("【警告】", t);
+        Assert.Contains("〓", t);       // 字形の無い文字の代わり
+        Assert.Contains("を食べる", t);
+        Assert.Contains("abc", t);
+    }
 }
