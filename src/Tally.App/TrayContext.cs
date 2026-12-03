@@ -20,7 +20,7 @@ internal sealed class TrayContext : ApplicationContext
         try { _icon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { _icon.Icon = SystemIcons.Application; }
         var menu = new ContextMenuStrip();
         var open = new ToolStripMenuItem("管理画面を開く(&O)"); open.Click += (_, _) => ShowManager();
-        var now = new ToolStripMenuItem("今すぐ確認(&C)"); now.Click += async (_, _) => await PollAsync();
+        var now = new ToolStripMenuItem("今すぐ確認(&C)"); now.Click += async (_, _) => await PollAsync(manual: true);
         var exit = new ToolStripMenuItem("終了(&X)"); exit.Click += async (_, _) => { _status.Text = "終了します…"; while (_running) await Task.Delay(500); ExitThread(); };
         menu.Items.AddRange(new ToolStripItem[] { _status, new ToolStripSeparator(), open, now, new ToolStripSeparator(), exit });
         _icon.ContextMenuStrip = menu;
@@ -56,17 +56,20 @@ internal sealed class TrayContext : ApplicationContext
         catch { /* 開けなくても監視は続ける */ }
     }
 
-    private async Task PollAsync()
+    private async Task PollAsync(bool manual = false)
     {
         if (_running) return;   // 前回の処理が終わっていなければ見送る
         _running = true;
         _status.Text = "確認中…";
         try
         {
-            var results = await Task.Run(() => JobCycle.RunOnce(AppPaths.Registry(), AppPaths.Presets));
+            var results = await Task.Run(() => JobCycle.RunOnce(AppPaths.Registry(), AppPaths.Presets, bypassBackoff: manual));
             var notes = results.Select(JobCycle.Decide).Where(n => n != null).Select(n => n!).ToList();
             // 前回と同じエラーは、直るまで繰り返し知らせない（直ったら、また起きたときに知らせる）
             var errorTexts = notes.Where(n => n.Level == NotificationLevel.Error).Select(n => n.Title + "|" + n.Text).ToHashSet();
+            // 再試行の待ち時間で見送っている組があるジョブは、通知済みのエラーを忘れない（忘れると、再試行のたびに同じエラーを知らせ直す）
+            foreach (var w in results.Where(r => r.Waiting > 0))
+                foreach (var k in _notifiedErrors.Where(k => k.StartsWith($"Tally: {w.Job.Name}|", StringComparison.Ordinal)).ToList()) errorTexts.Add(k);
             notes = notes.Where(n => n.Level != NotificationLevel.Error || !_notifiedErrors.Contains(n.Title + "|" + n.Text)).ToList();
             _notifiedErrors.IntersectWith(errorTexts); _notifiedErrors.UnionWith(errorTexts);
             if (notes.Count > 0) Notify(notes);

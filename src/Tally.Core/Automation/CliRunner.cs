@@ -75,7 +75,7 @@ public static class CliRunner
                 if (!cfg.Enabled && !o.ContainsKey("force")) { output.WriteLine($"ジョブ「{cfg.Name}」は無効のため、実行を見送りました。"); return JobRunner.ExitOk; }
                 var presetsDir = o.GetValueOrDefault("presets") ?? defaultPresetsDir;
                 var log = o.GetValueOrDefault("log") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(jobFile))!, "tally-log.tsv");
-                var done = FolderJobRunner.ProcessOnce(cfg, presetsDir, log);
+                var done = FolderJobRunner.ProcessOnce(cfg, presetsDir, log, bypassBackoff: o.ContainsKey("force"));
                 foreach (var d in done) output.WriteLine($"{d.Key}: {d.Result.Message}");
                 if (done.Count == 0) output.WriteLine("処理対象の組はありません。");
                 return done.Count == 0 ? JobRunner.ExitOk : done.Max(d => d.Result.ExitCode);

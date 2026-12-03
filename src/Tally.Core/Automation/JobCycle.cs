@@ -3,7 +3,7 @@ using System.Text;
 namespace Tally.Core.Automation;
 
 /// <summary>1つのジョブを1回処理した結果。処理できなかったときは Error に理由が入る（他のジョブは続けて処理する）。</summary>
-public sealed record JobCycleResult(FolderJobConfig Job, IReadOnlyList<FolderJobEntry> Entries, string? Error, bool Busy = false);
+public sealed record JobCycleResult(FolderJobConfig Job, IReadOnlyList<FolderJobEntry> Entries, string? Error, bool Busy = false, int Waiting = 0);
 
 /// <summary>通知の重さ。</summary>
 public enum NotificationLevel { Info, Warning, Error }
@@ -14,7 +14,7 @@ public sealed record JobNotification(string Title, string Text, NotificationLeve
 public static class JobCycle
 {
     /// <summary>登録済みで有効なジョブを1回ずつ処理する。1つのジョブの失敗や、別のプロセスが処理中のことは、他のジョブに影響させない。</summary>
-    public static List<JobCycleResult> RunOnce(JobRegistry registry, string presetsDir, DateTime? now = null)
+    public static List<JobCycleResult> RunOnce(JobRegistry registry, string presetsDir, DateTime? now = null, bool bypassBackoff = false)
     {
         var results = new List<JobCycleResult>();
         var (all, loadErrors) = registry.List();
@@ -25,8 +25,8 @@ public static class JobCycle
         {
             try
             {
-                var entries = FolderJobRunner.ProcessOnce(job.Config, presetsDir, registry.LogPath, now);
-                results.Add(new JobCycleResult(job.Config, entries, null));
+                var entries = FolderJobRunner.ProcessOnce(job.Config, presetsDir, registry.LogPath, now, bypassBackoff, out var waiting);
+                results.Add(new JobCycleResult(job.Config, entries, null, Waiting: waiting));
             }
             catch (JobBusyException) { results.Add(new JobCycleResult(job.Config, Array.Empty<FolderJobEntry>(), null, Busy: true)); }
             catch (Exception ex) { results.Add(new JobCycleResult(job.Config, Array.Empty<FolderJobEntry>(), ex.Message)); }
@@ -74,12 +74,21 @@ public static class RunLog
     public static List<RunLogEntry> Read(string path, int limit = 500)
     {
         var list = new List<RunLogEntry>();
-        if (!File.Exists(path)) return list;
-        string[] lines;
-        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-        using (var sr = new StreamReader(fs, Encoding.UTF8))
-            lines = sr.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        foreach (var raw in lines.Reverse())
+        // 大きくなって「.1」へ移した古い分も、続けて読む（古い→新しいの順に並べる）
+        var files = new[] { path + ".1", path }.Where(File.Exists).ToList();
+        if (files.Count == 0) return list;
+        var lines = new List<string>();
+        foreach (var f in files)
+        {
+            try
+            {
+                using var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var sr = new StreamReader(fs, Encoding.UTF8);
+                lines.AddRange(sr.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries));
+            }
+            catch (FileNotFoundException) { }   // 読む直前に移し替えられた
+        }
+        foreach (var raw in Enumerable.Reverse(lines))
         {
             var f = raw.TrimEnd('\r').Split('\t');
             if (f.Length < 6 || !DateTime.TryParse(f[0], out var at)) continue;
