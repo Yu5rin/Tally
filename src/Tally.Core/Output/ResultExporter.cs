@@ -35,7 +35,7 @@ public static class ResultExporter
         WriteDiff(wb.AddWorksheet("相違"), a, b, cfg, result);
         WriteOnly(wb.AddWorksheet("Aのみ"), a, result.Rows.Where(r => r.Verdict == Verdict.AOnly).Select(r => r.RowA!.Value));
         WriteOnly(wb.AddWorksheet("Bのみ"), b, result.Rows.Where(r => r.Verdict == Verdict.BOnly).Select(r => r.RowB!.Value));
-        WriteReview(wb.AddWorksheet("要確認"), result);
+        WriteReview(wb.AddWorksheet("要確認"), result, a, b);
         WriteReviewRecords(wb.AddWorksheet("確認記録"), reviews ?? Array.Empty<History.ReviewRecord>());
         wb.SaveAs(path);
     }
@@ -177,7 +177,7 @@ public static class ResultExporter
         Finish(ws, Math.Max(1, t.Headers.Count), row - 1);
     }
 
-    private static void WriteReview(IXLWorksheet ws, MatchResult res)
+    private static void WriteReview(IXLWorksheet ws, MatchResult res, Table a, Table b)
     {
         ws.Cell(1, 1).Value = "キー";
         ws.Cell(1, 2).Value = "理由";
@@ -188,8 +188,9 @@ public static class ResultExporter
         {
             ws.Cell(row, 1).Value = rr.Key;
             ws.Cell(row, 2).Value = rr.Reason;
-            if (rr.RowA is { } ra) ws.Cell(row, 3).Value = ra + 2;   // 見出しの次の行を2として、データ行番号で示す
-            if (rr.RowB is { } rb) ws.Cell(row, 4).Value = rb + 2;
+            // 元のファイルの行番号（見出し行や空行があっても合う）。取れないときは見出しの次の行を2とした番号
+            if (rr.RowA is { } ra) ws.Cell(row, 3).Value = ra < a.SourceRowNumbers.Count ? a.SourceRowNumbers[ra] : ra + 2;
+            if (rr.RowB is { } rb) ws.Cell(row, 4).Value = rb < b.SourceRowNumbers.Count ? b.SourceRowNumbers[rb] : rb + 2;
             row++;
         }
         Finish(ws, 4, row - 1);

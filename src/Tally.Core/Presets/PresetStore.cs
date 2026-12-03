@@ -17,20 +17,25 @@ public sealed class PresetStore
     public string Directory => _dir;
     public PresetStore(string directory)
     {
-        _dir = directory;
-        System.IO.Directory.CreateDirectory(_dir);
+        _dir = directory;   // フォルダは、保存するときに作る（読むだけのときに空のフォルダを作らない）
     }
 
     public string Save(Preset p)
     {
         var path = PathFor(p.Name);
+        System.IO.Directory.CreateDirectory(_dir);
         File.WriteAllText(path, JsonSerializer.Serialize(p, Json));
         return path;
     }
 
-    public Preset Load(string name) => ReadFile(PathFor(name));
+    public Preset Load(string name)
+    {
+        var path = PathFor(name);
+        if (!File.Exists(path)) throw new FileNotFoundException($"プリセット「{name}」が見つかりません（探した場所: {_dir}）。画面で保存したプリセットは、Tally.exe の隣の presets フォルダにあります。/presets で場所を指定できます。");
+        return ReadFile(path);
+    }
 
-    public IReadOnlyList<Preset> LoadAll() =>
+    public IReadOnlyList<Preset> LoadAll() => !System.IO.Directory.Exists(_dir) ? new List<Preset>() :
         System.IO.Directory.GetFiles(_dir, "*.json").Select(ReadFile).OrderBy(p => p.Name).ToList();
 
     public void Delete(string name)
