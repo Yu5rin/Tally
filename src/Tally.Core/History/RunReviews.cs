@@ -7,9 +7,16 @@ namespace Tally.Core.History;
 public sealed class RunReviews
 {
     private readonly HistoryStore _store;
-    private readonly Dictionary<string, ReviewRecord> _map;
+    private Dictionary<string, ReviewRecord> _map;
 
     public long RunId { get; }
+
+    /// <summary>履歴から読み直す。履歴の画面など、別の画面で付けた記録を取り込む（出力の直前に使う）。読めなかったときは、覚えている内容のままにする。</summary>
+    public void Reload()
+    {
+        try { _map = _store.GetReviews(RunId).ToDictionary(r => r.Key, StringComparer.Ordinal); }
+        catch (Exception) { }
+    }
 
     public RunReviews(HistoryStore store, long runId)
     {
@@ -21,6 +28,9 @@ public sealed class RunReviews
     public bool IsChecked(string key) => Get(key)?.Checked ?? false;
     public string Memo(string key) => Get(key)?.Memo ?? "";
     public string Reviewer(string key) => Get(key)?.Reviewer ?? "";
+    /// <summary>いまの確認記録の写し（キー順）。出力の「確認記録」シートに使う。</summary>
+    public IReadOnlyList<ReviewRecord> Records => _map.Values.OrderBy(r => r.Key, StringComparer.Ordinal).ToList();
+
     public int CheckedCount => _map.Values.Count(r => r.Checked);
 
     public void Set(string key, bool isChecked, string memo)

@@ -43,6 +43,38 @@ public sealed class HistoryScreenTests : IDisposable
     }
 
     [Fact]
+    public void 付けた確認記録は_Excel出力の確認記録シートに入る()
+    {
+        using var s = new HistoryStore(P("h.db"));
+        var (a, b, cfg, res) = Sample();
+        var id = s.SaveRun("月次", DateTime.Now, a, b, cfg, res);
+        var rv = new RunReviews(s, id);
+        rv.SetChecked("K3", false); rv.SetMemo("K3", "後で確認"); rv.SetChecked("K2", true); rv.SetMemo("K2", "数量違いは了承");
+        Assert.Equal(new[] { "K2", "K3" }, rv.Records.Select(r => r.Key).ToArray());   // キー順
+        Tally.Core.Output.ResultExporter.Export(P("out.xlsx"), a, b, cfg, res, DateTime.Now, rv.Records);
+        using var wb = new ClosedXML.Excel.XLWorkbook(P("out.xlsx"));
+        var ws = wb.Worksheet("確認記録");
+        Assert.Equal(("K2", "済", "数量違いは了承", HistoryStore.CurrentUser), (ws.Cell(2, 1).GetString(), ws.Cell(2, 2).GetString(), ws.Cell(2, 3).GetString(), ws.Cell(2, 4).GetString()));
+        Assert.Equal(("K3", "", "後で確認"), (ws.Cell(3, 1).GetString(), ws.Cell(3, 2).GetString(), ws.Cell(3, 3).GetString()));
+    }
+
+    [Fact]
+    public void 別の接続で付けた確認記録は_読み直すと取り込まれる()
+    {
+        using var s = new HistoryStore(P("h.db"));
+        using var s2 = new HistoryStore(P("h.db"));
+        var (a, b, cfg, res) = Sample();
+        var id = s.SaveRun("月次", DateTime.Now, a, b, cfg, res);
+        var main = new RunReviews(s, id);
+        main.SetMemo("K2", "old");
+        var hist = new RunReviews(s2, id);
+        hist.SetChecked("K2", true); hist.SetMemo("K2", "fixed"); hist.SetMemo("K3", "added");
+        Assert.Equal("old", main.Memo("K2"));
+        main.Reload();
+        Assert.True(main.IsChecked("K2")); Assert.Equal("fixed", main.Memo("K2")); Assert.Equal("added", main.Memo("K3"));
+    }
+
+    [Fact]
     public void 確認記録は実行ごとに分かれ_別の実行へ移らない()
     {
         using var s = new HistoryStore(P("h.db"));

@@ -361,10 +361,23 @@ public sealed class MainForm : Form
         about.Click += (_, _) => MessageBox.Show(this, $"Tally {UpdateController.Current}\n通信は、更新の確認とダウンロードのときだけ GitHub に対して行います。", "バージョン情報");
         var help = new ToolStripMenuItem("ヘルプ(&H)");
         help.DropDownItems.AddRange(new ToolStripItem[] { check, fromZip, auto, new ToolStripSeparator(), about });
-        ToolStripMenuItem Tool(string label, Func<Form> make)
+        var singles = new Dictionary<string, Form>();
+        // single が true の画面は、開いていれば新しく作らず前面に出す（履歴を複数開くと、確認記録の編集が互いに反映されない）
+        ToolStripMenuItem Tool(string label, Func<Form> make, bool single = false)
         {
             var m = new ToolStripMenuItem(label);
-            m.Click += (_, _) => make().Show(this);
+            m.Click += (_, _) =>
+            {
+                if (single && singles.TryGetValue(label, out var open) && !open.IsDisposed)
+                {
+                    if (open.WindowState == FormWindowState.Minimized) open.WindowState = FormWindowState.Normal;
+                    open.Activate();
+                    return;
+                }
+                var form = make();
+                if (single) { singles[label] = form; form.FormClosed += (_, _) => singles.Remove(label); }
+                form.Show(this);
+            };
             return m;
         }
         var tools = new ToolStripMenuItem("ツール(&T)");
@@ -373,12 +386,12 @@ public sealed class MainForm : Form
             Tool("文書比較(&D)…", () => new DocCompareForm()),
             Tool("フォルダ比較(&F)…", () => new FolderCompareForm()),
             Tool("数式比較(&M)…", () => new FormulaCompareForm()),
-            Tool("履歴(&H)…", () => new HistoryForm(HistoryPath)),
+            Tool("履歴(&H)…", () => new HistoryForm(HistoryPath), single: true),
             new ToolStripSeparator(),
             Tool("単体チェック(&C)…", () => new CheckForm()),
             Tool("3表以上の照合(&3)…", () => new MultiMatchForm()),
             new ToolStripSeparator(),
-            Tool("自動実行・フォルダ監視(&A)…", () => new AutomationForm()),
+            Tool("自動実行・フォルダ監視(&A)…", () => new AutomationForm(), single: true),
         });
         var menu = new MenuStrip { Dock = DockStyle.Top };
         menu.Items.Add(tools);
@@ -611,10 +624,12 @@ public sealed class MainForm : Form
         var dest = FormKit.SaveAs(this, "Excel|*.xlsx", ResultExporter.DefaultFileName(_ranA.Name, _ranB.Name, DateTime.Now), new[] { _ranA.SourcePath, _ranB.SourcePath });
         if (dest == null) return;
         var a = _ranA; var b = _ranB; var cfg = _cfg; var res = _result;
+        _reviews?.Reload();   // 履歴の画面で付けた分も入れる
+        var reviews = _reviews?.Records;   // 付けた確認済み・メモを、出力の「確認記録」シートに入れる（別スレッドから画面の記録を触らないよう、先に写す）
         _export.Enabled = false; _summary.Text = "出力中...";
         try
         {
-            await Task.Run(() => ResultExporter.Export(dest, a, b, cfg, res, DateTime.Now));
+            await Task.Run(() => ResultExporter.Export(dest, a, b, cfg, res, DateTime.Now, reviews));
             if (!IsDisposed) _summary.Text = "出力しました: " + dest;
         }
         catch (IOException ex)
