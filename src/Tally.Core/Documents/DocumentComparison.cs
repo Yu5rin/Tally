@@ -2,7 +2,7 @@ using Tally.Core.DocOutput;
 
 namespace Tally.Core.Documents;
 
-public enum ExportFormat { Html, Excel, WordReport, WordTrackedChanges, WordColored, PdfAnnotated, PowerPointMarked }
+public enum ExportFormat { Html, Excel, WordReport, WordTrackedChanges, WordColored, PdfAnnotated, PowerPointMarked, PdfSideBySide }
 
 /// <summary>結果一覧の1行。文書の差分もスライドの差分も同じ形で扱い、確認済み・メモは元の差分に書き戻す。</summary>
 public sealed class ComparisonRow
@@ -121,7 +121,7 @@ public sealed class DocumentComparison
     {
         get
         {
-            var l = new List<ExportFormat> { ExportFormat.Html, ExportFormat.Excel, ExportFormat.WordReport };
+            var l = new List<ExportFormat> { ExportFormat.Html, ExportFormat.Excel, ExportFormat.WordReport, ExportFormat.PdfSideBySide };
             var ext = Path.GetExtension(NewPath).ToLowerInvariant();
             if (Text != null && ext == ".docx") { l.Add(ExportFormat.WordTrackedChanges); l.Add(ExportFormat.WordColored); }
             if (Text != null && ext == ".pdf") l.Add(ExportFormat.PdfAnnotated);
@@ -132,14 +132,14 @@ public sealed class DocumentComparison
 
     public static string Extension(ExportFormat f) => f switch
     {
-        ExportFormat.Html => ".html", ExportFormat.Excel => ".xlsx", ExportFormat.PdfAnnotated => ".pdf", ExportFormat.PowerPointMarked => ".pptx", _ => ".docx",
+        ExportFormat.Html => ".html", ExportFormat.Excel => ".xlsx", ExportFormat.PdfAnnotated or ExportFormat.PdfSideBySide => ".pdf", ExportFormat.PowerPointMarked => ".pptx", _ => ".docx",
     };
 
     public static string Label(ExportFormat f) => f switch
     {
         ExportFormat.Html => "HTMLレポート", ExportFormat.Excel => "新旧対照表（Excel）", ExportFormat.WordReport => "新旧対照表（Word）",
         ExportFormat.WordTrackedChanges => "Word（変更履歴付き）", ExportFormat.WordColored => "Word（色付け）",
-        ExportFormat.PdfAnnotated => "PDF（注釈付き）", _ => "PowerPoint（赤枠・コメント付き）",
+        ExportFormat.PdfAnnotated => "PDF（注釈付き）", ExportFormat.PdfSideBySide => "PDF（左右対比）", _ => "PowerPoint（赤枠・コメント付き）",
     };
 
     public string DefaultFileName(ExportFormat f, DateTime? now = null) =>
@@ -157,6 +157,7 @@ public sealed class DocumentComparison
             case ExportFormat.Html: ReportWriters.WriteHtml(dest, m, style); break;
             case ExportFormat.Excel: ReportWriters.WriteExcel(dest, m, style); break;
             case ExportFormat.WordReport: ReportWriters.WriteWord(dest, m, style); break;
+            case ExportFormat.PdfSideBySide: PdfSideBySide.Write(dest, m, style); break;
             case ExportFormat.WordTrackedChanges: WordMarkup.Write(NewPath, dest, Text!, WordMarkupMode.TrackedChanges, style, when: ComparedAt); break;
             case ExportFormat.WordColored: WordMarkup.Write(NewPath, dest, Text!, WordMarkupMode.Colored, style, when: ComparedAt); break;
             case ExportFormat.PdfAnnotated: PdfMarkup.Write(NewPath, dest, Text!, style); break;

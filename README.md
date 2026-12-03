@@ -6,7 +6,7 @@ Excel・CSVの表を突き合わせ、一致・相違・片方のみを自動で
 ## 主な機能
 - 表の突合: xlsx / xlsm / xls / csv / tsv の読み込み、単一・複合キー（最大5列）、5区分の判定（一致・相違・Aのみ・Bのみ・要確認）、キー加工、前方・後方・部分・あいまい一致、プリセット、Excel出力
 - 検査と記録: 単表チェック、数式比較、元ファイルのコピーへの書き戻し・マージ、履歴・確認記録（SQLite）
-- 文書比較（画面あり）: Word・PowerPoint・PDF・テキストの差分と、HTML・Excel・Word・PDF・PowerPoint への出力
+- 文書比較（画面あり）: Word・PowerPoint・PDF・テキストの差分と、HTML・Excel・Word・PDF（注釈付き／左右対比）・PowerPoint への出力
 - 自動化: コマンドライン `tally-cli` とフォルダ監視ジョブ
 - フォルダ比較、3表以上の照合
 
@@ -33,3 +33,6 @@ dotnet build Tally.sln
 dotnet test tests/Tally.Tests
 dotnet run --project src/Tally.App
 ```
+
+## 同梱しているフォント
+PDF の左右対比に、IPAゴシック（© 独立行政法人情報処理推進機構、IPAフォントライセンス v1.0）を埋め込んで使います。ライセンス全文は、配布 zip の `licenses` フォルダとソースの `src/Tally.Core/Fonts/` にあります。
