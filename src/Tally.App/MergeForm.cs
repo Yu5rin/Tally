@@ -21,7 +21,10 @@ public sealed class MergeForm : Form
     private readonly Button _go = new() { Text = "別名で出力…", AutoSize = true };
     private readonly Button _close = new() { Text = "閉じる", AutoSize = true, DialogResult = DialogResult.Cancel };
 
-    public MergeForm(Table a, Table b, MatchConfig cfg, MatchResult result, HashSet<int> selectedRows)
+    private readonly Func<string?>? _staleCheck;
+
+    /// <param name="staleCheck">照合のあとで A のファイルが変わっていないかの確認。変わっていれば理由を返す（行番号がずれて別の行へ書くのを防ぐ）。</param>
+    public MergeForm(Table a, Table b, MatchConfig cfg, MatchResult result, HashSet<int> selectedRows, Func<string?>? staleCheck = null)
     {
         _a = a; _b = b; _cfg = cfg; _result = result; _selected = selectedRows;
         Text = "Tally - マージ出力";
@@ -72,7 +75,7 @@ public sealed class MergeForm : Form
 
     private MergeOptions Options()
     {
-        var opt = new MergeOptions { AddBOnly = _addB.Checked, AOnly = (AOnlyAction)_aOnly.SelectedIndex };
+        var opt = new MergeOptions { AddBOnly = _addB.Checked, AOnly = _aOnly.SelectedIndex switch { 1 => AOnlyAction.MarkPlanned, 2 => AOnlyAction.Delete, _ => AOnlyAction.Keep } };   // 選択肢の並びと enum の並びは違う
         var names = _columns.CheckedItems.Cast<string>().ToList();
         // 列を1つも選ばないのに上書きだけが有効だと「全列」になってしまうため、上書き自体を無効にする
         opt.OverwriteDiffs = _overwrite.Checked && names.Count > 0;
@@ -100,6 +103,7 @@ public sealed class MergeForm : Form
 
     private async Task GoAsync()
     {
+        if (_staleCheck?.Invoke() is { } stale) { FormKit.Warn(this, stale); return; }
         var o = Options();
         if (!o.OverwriteDiffs && !o.AddBOnly && o.AOnly == AOnlyAction.Keep) { FormKit.Warn(this, "反映する内容を1つ以上選んでください。"); return; }
         var name = $"{Path.GetFileNameWithoutExtension(_a.SourcePath)}_マージ_{DateTime.Now:yyyyMMdd_HHmm}.xlsx";
