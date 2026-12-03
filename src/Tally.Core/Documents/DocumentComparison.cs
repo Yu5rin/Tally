@@ -7,11 +7,7 @@ public enum ExportFormat { Html, Excel, WordReport, WordTrackedChanges, WordColo
 /// <summary>結果一覧の1行。文書の差分もスライドの差分も同じ形で扱い、確認済み・メモは元の差分に書き戻す。</summary>
 public sealed class ComparisonRow
 {
-    private readonly Func<bool> _getReviewed; private readonly Action<bool> _setReviewed;
-    private readonly Func<string> _getMemo; private readonly Action<string> _setMemo;
-
-    internal ComparisonRow(ReportRow r, Func<bool> gr, Action<bool> sr, Func<string> gm, Action<string> sm, int page)
-    { Report = r; _getReviewed = gr; _setReviewed = sr; _getMemo = gm; _setMemo = sm; Page = page; }
+    internal ComparisonRow(ReportRow r, int page) { Report = r; Page = page; Reviewed = r.Reviewed; Memo = r.Memo; }
 
     public ReportRow Report { get; }
     public int No => Report.No;
@@ -21,8 +17,9 @@ public sealed class ComparisonRow
     public IReadOnlyList<ReportRun> Old => Report.Old;
     public IReadOnlyList<ReportRun> New => Report.New;
     public string Note => Report.Note;
-    public bool Reviewed { get => _getReviewed(); set => _setReviewed(value); }
-    public string Memo { get => _getMemo(); set => _setMemo(value); }
+    /// <summary>この行だけの確認済み。スライド比較は1つの差分から複数行ができるため、行ごとに持つ。</summary>
+    public bool Reviewed { get; set; }
+    public string Memo { get; set; } = "";
     /// <summary>一覧に出す短い抜粋（新版があれば新版、なければ旧版）。</summary>
     public string Preview
     {
@@ -75,48 +72,46 @@ public sealed class DocumentComparison
 
     private void BuildRows()
     {
-        var report = Report();
-        var rows = new List<ComparisonRow>();
-        if (Text != null)
-        {
-            for (var i = 0; i < Text.Items.Count; i++)
-            {
-                var it = Text.Items[i];
-                rows.Add(new ComparisonRow(report.Rows[i], () => it.Reviewed, v => it.Reviewed = v, () => it.Memo, v => it.Memo = v, it.Page));
-            }
-        }
-        else
-        {
-            // スライド比較は、1つの差分から複数行（並び替え＋図形ごと）になることがある。行の元になった差分を探して書き戻す
-            var map = SlideRowOwners(Slides!);
-            for (var i = 0; i < report.Rows.Count; i++)
-            {
-                var it = map[i];
-                rows.Add(new ComparisonRow(report.Rows[i], () => it.Reviewed, v => it.Reviewed = v, () => it.Memo, v => it.Memo = v, it.Page));
-            }
-        }
-        Rows = rows;
+        var report = BaseReport();
+        var pages = Text != null ? Text.Items.Select(i => i.Page).ToList() : SlideRowPages(Slides!);
+        Rows = report.Rows.Select((r, i) => new ComparisonRow(r, pages[i])).ToList();
     }
 
-    /// <summary>ReportModel.From(SlideDiffResult) が1差分から作る行数と同じ規則で、行ごとの持ち主の差分を並べる。</summary>
-    private static List<SlideDiffItem> SlideRowOwners(SlideDiffResult r)
+    /// <summary>ReportModel.From(SlideDiffResult) が1差分から作る行数と同じ規則で、行ごとのページ（スライド番号）を並べる。</summary>
+    private static List<int> SlideRowPages(SlideDiffResult r)
     {
-        var owners = new List<SlideDiffItem>();
+        var pages = new List<int>();
         foreach (var item in r.Items)
         {
-            switch (item.Kind)
-            {
-                case SlideChangeKind.Added or SlideChangeKind.Deleted or SlideChangeKind.Reordered: owners.Add(item); break;
-                default:
-                    if (item.Reordered) owners.Add(item);
-                    foreach (var _ in item.Shapes) owners.Add(item);
-                    break;
-            }
+            if (item.Kind is SlideChangeKind.Added or SlideChangeKind.Deleted or SlideChangeKind.Reordered) { pages.Add(item.Page); continue; }
+            if (item.Reordered) pages.Add(item.Page);
+            foreach (var _ in item.Shapes) pages.Add(item.Page);
         }
-        return owners;
+        return pages;
     }
 
-    public ReportModel Report() => Text != null ? ReportModel.From(Text, ComparedAt == default ? DateTime.Now : ComparedAt) : ReportModel.From(Slides!, ComparedAt == default ? DateTime.Now : ComparedAt);
+    private ReportModel BaseReport()
+    {
+        var at = ComparedAt == default ? DateTime.Now : ComparedAt;
+        return Text != null ? ReportModel.From(Text, at) : ReportModel.From(Slides!, at);
+    }
+
+    /// <summary>画面で付けた確認済み・メモ（行ごと）を反映した最新の出力用データ。</summary>
+    public ReportModel Report()
+    {
+        var m = BaseReport();
+        if (Rows.Count != m.Rows.Count) return m;
+        var rows = m.Rows.Select((r, i) => new ReportRow
+        {
+            No = r.No, Kind = r.Kind, Location = r.Location, Old = r.Old, New = r.New, Note = r.Note,
+            Reviewed = Rows[i].Reviewed, Memo = Rows[i].Memo,
+        }).ToList();
+        return new ReportModel
+        {
+            OldName = m.OldName, NewName = m.NewName, OldModified = m.OldModified, NewModified = m.NewModified, ComparedAt = m.ComparedAt,
+            Counts = m.Counts, Rows = rows, Warnings = m.Warnings,
+        };
+    }
 
     public int Count => Rows.Count;
     public int UnreviewedCount => Rows.Count(r => !r.Reviewed);

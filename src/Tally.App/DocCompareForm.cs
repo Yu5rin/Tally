@@ -186,16 +186,19 @@ public sealed class DocCompareForm : Form
         _summary.Text = "比較中…（スキャンPDFは文字認識に時間がかかります）";
         try
         {
-            _cmp = await Task.Run(() => DocumentComparison.Run(o, n, opt));
+            var result = await Task.Run(() => DocumentComparison.Run(o, n, opt));
+            if (IsDisposed) return;   // 比較中に画面が閉じられた
+            _cmp = result;
             ShowResult();
         }
         catch (Exception ex)
         {
+            if (IsDisposed) return;
             _cmp = null; _visible = new(); _grid.RowCount = 0; BuildExportButtons();
             _summary.Text = "比較できませんでした";
             MessageBox.Show(this, ex.Message, "比較できませんでした", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-        finally { UseWaitCursor = false; _run.Enabled = true; }
+        finally { if (!IsDisposed) { UseWaitCursor = false; _run.Enabled = true; } }
     }
 
     private void ShowResult()

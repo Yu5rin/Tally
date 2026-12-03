@@ -78,4 +78,19 @@ public sealed class DocumentComparisonTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => DocumentComparison.Run(P("old.docx"), P("old.docx")));
         Assert.Throws<FileNotFoundException>(() => DocumentComparison.Run(P("none.docx"), P("new.docx")));
     }
+
+    [Fact]
+    public void スライドの1行だけ確認済みにしても_同じスライドの他の行へ波及しない()
+    {
+        TestFiles.Pptx(P("o.pptx"), true, ("売上報告", "12月の売上は100万円", null), ("B", "b", null));
+        TestFiles.Pptx(P("n.pptx"), true, ("B", "b", null), ("売上速報", "12月の売上は120万円", null));
+        var c = DocumentComparison.Run(P("o.pptx"), P("n.pptx"));
+        Assert.True(c.Count >= 3);
+        c.Rows[0].Reviewed = true; c.Rows[0].Memo = "row0only";
+        Assert.Equal(c.Count - 1, c.UnreviewedCount);
+        var rep = c.Report().Rows;
+        Assert.True(rep[0].Reviewed);
+        Assert.Equal("row0only", rep[0].Memo);
+        Assert.All(rep.Skip(1), r => { Assert.False(r.Reviewed); Assert.Equal("", r.Memo); });
+    }
 }
