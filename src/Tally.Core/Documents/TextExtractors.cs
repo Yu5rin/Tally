@@ -16,11 +16,14 @@ public static class DocumentReader
             ".txt" or ".md" => ReadText(path),
             ".docx" => DocxExtractor.Read(path),
             ".pptx" => PptxExtractor.Read(path),
-            ".pdf" => PdfExtractor.Read(path),
+            ".pdf" => PdfExtractor.Read(path, Ocr),
             ".doc" or ".ppt" => ReadLegacy(path, ext),
             _ => throw new NotSupportedException($"未対応の形式です: {ext}"),
         };
     }
+
+    /// <summary>スキャンPDFの文字認識。未設定（null）なら、文字の無いページは警告を付けて読み飛ばす。</summary>
+    public static IPdfOcr? Ocr { get; set; }
 
     /// <summary>旧形式（.doc/.ppt）を変換するもの。既定は Word／PowerPoint（COM）。テストでは差し替える。</summary>
     public static IOfficeConverter Converter { get; set; } = new ComOfficeConverter();

@@ -22,6 +22,8 @@ public sealed class TextBlock
     /// <summary>図形名・表番号など、まとまりの識別子。</summary>
     public string Group { get; init; } = "";
     public Box? Box { get; init; }
+    /// <summary>OCR（文字認識）で得たテキスト。認識誤りがあり得るので、差異は人が確かめる。</summary>
+    public bool IsOcr { get; init; }
     /// <summary>マークアップ出力で元の要素を特定するための参照（抽出した文書を開いている間だけ有効）。</summary>
     public object? Source { get; init; }
 }
@@ -32,6 +34,8 @@ public sealed class DocumentContent
     public string Path { get; set; } = "";
     public DateTime Modified { get; set; }
     public List<TextBlock> Blocks { get; } = new();
+    /// <summary>読み込み時の注意（OCRが使えず比較できないページなど）。画面・レポートで利用者に見せる。</summary>
+    public List<string> Warnings { get; } = new();
     /// <summary>pptxのみ。スライド単位の情報。</summary>
     public List<SlideInfo> Slides { get; } = new();
 }

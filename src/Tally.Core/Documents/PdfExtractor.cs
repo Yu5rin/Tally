@@ -9,7 +9,10 @@ public sealed record PdfWord(string Text, Box Box);
 /// <summary>テキストPDF: ページ・座標付きでテキストを抽出する。行をまとめて段落にする。</summary>
 public static class PdfExtractor
 {
-    public static DocumentContent Read(string path)
+    /// <summary>この文字数に満たないページは、文字の無い（スキャンされた）ページとみなしてOCRにかける。</summary>
+    public const int MinTextChars = 5;
+
+    public static DocumentContent Read(string path, IPdfOcr? ocr = null)
     {
         using var fs = DocumentReader.OpenShared(path);
         var ms = new MemoryStream();
@@ -17,12 +20,38 @@ public static class PdfExtractor
         ms.Position = 0;
         using var pdf = PdfDocument.Open(ms);
         var doc = new DocumentContent { Name = Path.GetFileName(path), Path = path, Modified = File.GetLastWriteTime(path) };
+        var ocrFailed = false;
         foreach (var page in pdf.GetPages())
         {
             var words = page.GetWords()
                 .Where(w => w.Text.Trim().Length > 0)
                 .Select(w => new PdfWord(w.Text, new Box(w.BoundingBox.Left, w.BoundingBox.Bottom, w.BoundingBox.Width, w.BoundingBox.Height)))
                 .ToList();
+            var isOcr = false;
+            if (words.Sum(w => w.Text.Trim().Length) < MinTextChars)
+            {
+                if (ocr == null && ocrFailed)
+                    doc.Warnings.Add($"{page.Number}ページもOCRできませんでした。");
+                else if (ocr == null)
+                    doc.Warnings.Add($"{page.Number}ページに文字がありません（スキャンされた画像の可能性があります。OCRが使えないため比較できません）。");
+                else
+                {
+                    try
+                    {
+                        var rec = ocr.Recognize(path, page.Number, page.Width, page.Height, page.Rotation.Value)
+                            .Where(w => w.Text.Trim().Length > 0).ToList();
+                        if (rec.Count > 0) { words = rec; isOcr = true; }
+                        else if (words.Count == 0) doc.Warnings.Add($"{page.Number}ページから文字を認識できませんでした（白紙の可能性があります）。");
+                    }
+                    catch (OcrUnavailableException ex)
+                    {
+                        // 同じ理由を全ページに繰り返さない。最初の1回だけ理由を書き、以降のページは入れない
+                        doc.Warnings.Add(ocrFailed ? $"{page.Number}ページもOCRできませんでした。" : $"{page.Number}ページはOCRできませんでした: {ex.Message}");
+                        ocrFailed = true;
+                        ocr = null;
+                    }
+                }
+            }
             var n = 0;
             foreach (var para in Paragraphs(Lines(words)))
             {
@@ -39,7 +68,7 @@ public static class PdfExtractor
                 doc.Blocks.Add(new TextBlock
                 {
                     Index = doc.Blocks.Count, Kind = kind, Text = text, Page = page.Number, Box = box,
-                    Location = $"{page.Number}ページ 段落{n}", Source = para.SelectMany(l => l).ToList(),
+                    Location = $"{page.Number}ページ 段落{n}" + (isOcr ? "（OCR）" : ""), IsOcr = isOcr, Source = para.SelectMany(l => l).ToList(),
                 });
             }
         }
