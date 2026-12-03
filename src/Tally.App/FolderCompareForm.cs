@@ -112,7 +112,8 @@ public sealed class FolderCompareForm : Form
 
     private void Export()
     {
-        var dest = FormKit.SaveAs(this, "Excel|*.xlsx", $"フォルダ比較_{DateTime.Now:yyyyMMdd_HHmm}.xlsx", Array.Empty<string>());
+        var dest = FormKit.SaveAs(this, "Excel|*.xlsx", $"フォルダ比較_{DateTime.Now:yyyyMMdd_HHmm}.xlsx",
+            _all.SelectMany(x => new[] { Path.Combine(_folderA, x.RelativePath), Path.Combine(_folderB, x.RelativePath) }));
         if (dest == null) return;
         try { FolderComparer.Export(dest, _folderA, _folderB, _all); FormKit.OfferOpen(this, dest); }
         catch (Exception ex) { FormKit.Warn(this, ex.Message, "出力できませんでした"); }

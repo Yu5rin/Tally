@@ -55,7 +55,32 @@ public sealed class ScreenSupportTests : IDisposable
         var again = back.Select(r => CheckRuleBuilder.Describe(r, H)).ToList();
         Assert.Equal(specs.Select(s => (s.Type, s.Columns)), again.Select(s => (s.Type, s.Columns)));
         Assert.Equal("0~100", again[2].Param); Assert.Equal("2020/1/1~2030/12/31", again[3].Param);
-        Assert.Contains("品番", File.ReadAllText(P("rules.json")) + "品番");   // 日本語が壊れず保存される
+        Assert.Contains("\"Length\": 8", File.ReadAllText(P("rules.json")));
+    }
+
+    [Fact]
+    public void 見出しにカンマを含む列も_保存と読込の往復で変わらない()
+    {
+        var H = new[] { "品番", "金額,円" };
+        var rule = CheckRuleBuilder.Build(new CheckRuleSpec("length", "金額,円", "3"), H);
+        Assert.Equal(1, ((LengthRule)rule).Column);
+        Assert.Equal("金額,円", CheckRuleBuilder.Describe(rule, H).Columns);
+    }
+
+    [Fact]
+    public void 範囲は桁区切りと全角数字を受け付ける()
+    {
+        var H = new[] { "数量" };
+        var r = (RangeRule)CheckRuleBuilder.Build(new CheckRuleSpec("range", "数量", "1,000~５,０００"), H);
+        Assert.Equal(1000m, r.Min); Assert.Equal(5000m, r.Max);
+    }
+
+    [Fact]
+    public void typeが先頭にないルールJSONは_日本語の案内で拒否する()
+    {
+        File.WriteAllText(P("bad.json"), "[{\"Column\":0,\"type\":\"length\",\"Length\":3}]");
+        var ex = Assert.Throws<FormatException>(() => CheckRuleBuilder.Load(P("bad.json")));
+        Assert.Contains("type", ex.Message);
     }
 
     [Fact]

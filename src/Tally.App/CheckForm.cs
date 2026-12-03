@@ -87,7 +87,9 @@ public sealed class CheckForm : Form
         _export.Click += (_, _) => Export();
     }
 
-    private LoadOptions Options() => new() { HeaderRow = (int)_headerRow.Value, SheetName = string.IsNullOrWhiteSpace(_sheet.Text) ? null : _sheet.Text };
+    private LoadOptions Options() => new() { HeaderRow = (int)_headerRow.Value, SheetName = string.IsNullOrWhiteSpace(SheetText()) ? null : SheetText() };
+    // SelectionChangeCommitted の時点では Text が前の値のままのことがあるため、選択項目を優先する
+    private string SheetText() => _sheet.SelectedItem?.ToString() ?? _sheet.Text;
 
     private async Task LoadAsync(bool refreshSheets)
     {
@@ -162,7 +164,7 @@ public sealed class CheckForm : Form
     private void SaveRules()
     {
         if (BuildRules() is not { } rules) return;
-        var dest = FormKit.SaveAs(this, "チェックルール|*.json", "チェックルール.json", Array.Empty<string>());
+        var dest = FormKit.SaveAs(this, "チェックルール|*.json", "チェックルール.json", new[] { _table?.SourcePath ?? "" });
         if (dest == null) return;
         try { CheckRuleBuilder.Save(dest, rules); _summary.Text = "ルールを保存しました: " + dest; }
         catch (Exception ex) { FormKit.Warn(this, ex.Message, "保存できませんでした"); }

@@ -28,6 +28,9 @@ public static class CheckRuleBuilder
 
     private static int[] Resolve(string columns, IReadOnlyList<string> headers, bool multi)
     {
+        // 見出し自体に「,」「、」を含む列は、全体が見出しと一致するかを先に見る
+        var whole = columns.Trim();
+        if (headers.Contains(whole)) return new[] { headers.ToList().IndexOf(whole) };
         var names = columns.Split(new[] { '、', ',', '，' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (names.Length == 0) throw new FormatException("列を指定してください。");
         if (!multi && names.Length > 1) throw new FormatException("この種類は列を1つだけ指定してください。");
@@ -69,7 +72,8 @@ public static class CheckRuleBuilder
     {
         var parts = p.Split('~', '〜', '～');
         if (parts.Length != 2 || (parts[0].Trim().Length == 0 && parts[1].Trim().Length == 0)) throw new FormatException("範囲は「最小~最大」の形で指定してください（片方だけも可）。");
-        var lo = parts[0].Trim(); var hi = parts[1].Trim();
+        static string Num(string x) => x.Normalize(System.Text.NormalizationForm.FormKC).Replace(",", "").Trim();   // 全角数字・桁区切りを許す
+        var lo = Num(parts[0]); var hi = Num(parts[1]);
         var r = new RangeRule { Column = col };
         decimal d;
         if ((lo.Length == 0 || decimal.TryParse(lo, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) && (hi.Length == 0 || decimal.TryParse(hi, NumberStyles.Float, CultureInfo.InvariantCulture, out d)))
@@ -114,6 +118,12 @@ public static class CheckRuleBuilder
     public static void Save(string path, IReadOnlyList<CheckRule> rules) =>
         File.WriteAllText(path, JsonSerializer.Serialize(rules.ToList(), Json));
 
-    public static List<CheckRule> Load(string path) =>
-        JsonSerializer.Deserialize<List<CheckRule>>(File.ReadAllText(path), Json) ?? new();
+    public static List<CheckRule> Load(string path)
+    {
+        try { return JsonSerializer.Deserialize<List<CheckRule>>(File.ReadAllText(path), Json) ?? new(); }
+        catch (Exception ex) when (ex is NotSupportedException || ex is JsonException)
+        {
+            throw new FormatException("ルールの保存形式が正しくありません（種類を表す type が各ルールの先頭に必要です）: " + ex.Message);
+        }
+    }
 }
