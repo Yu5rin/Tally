@@ -12,4 +12,9 @@
     <PackageReference Include="PdfPig" Version="0.1.9" />
     <PackageReference Include="PDFsharp" Version="6.1.1" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- PDFの左右対比に使う日本語フォント（IPAゴシック。IPAフォントライセンスv1.0。PDFには使った文字だけを埋め込む） -->
+    <EmbeddedResource Include="Fonts\ipag.ttf" LogicalName="Tally.Fonts.ipag.ttf" />
+    <None Include="Fonts\*.txt" CopyToOutputDirectory="PreserveNewest" Link="licenses\%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>
