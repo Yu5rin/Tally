@@ -15,7 +15,7 @@ public sealed class HotfixTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("tallyh").FullName;
     public void Dispose() => Directory.Delete(_dir, true);
-    private string P(string n) => Path.Combine(_dir, n);
+    private string P(string n) => Path.GetFullPath(Path.Combine(_dir, n));   // Windows でも区切りをそろえる
 
     [Fact]
     public void チェックルールは見出し名で保存され_列の並びが変わった表でも同じ列を検査する()
