@@ -102,7 +102,6 @@ internal sealed class UpdateController
         {
             var ok = MessageBox.Show(_owner, "常駐（タスクトレイのフォルダ監視）が動いています。更新のため、いったん終了し、更新後に再開します。よろしいですか？\n\n（スケジュール実行が処理中のときは、終わるまで最大60秒待ちます）", "Tally の更新", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK;
             if (!ok) return;
-            TrayCoordination.RequestTrayExit();
         }
         var staging = Path.Combine(Path.GetTempPath(), "Tally-update", "staging");
         UpdateInstaller.Stage(zip, staging);
@@ -110,6 +109,8 @@ internal sealed class UpdateController
         // Windows PowerShell 5.1 は BOM なしだと日本語パスを誤読するため UTF-8 BOM 付きで書く
         File.WriteAllText(script, UpdateInstaller.BuildApplyScript(Environment.ProcessId, staging, AppContext.BaseDirectory.TrimEnd('\\', '/'), restartTray: trayRunning), new System.Text.UTF8Encoding(true));
         Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"") { UseShellExecute = false, CreateNoWindow = true });
+        // 展開とスクリプトの起動に成功してから常駐に終了を頼む（失敗したときに、常駐だけが止まったままにならない）。スクリプトが終了を待って差し替え、再開する
+        if (trayRunning) TrayCoordination.RequestTrayExit();
         Application.Exit();
     }
 }

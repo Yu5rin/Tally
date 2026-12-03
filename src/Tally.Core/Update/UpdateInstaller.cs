@@ -71,6 +71,8 @@ public static class UpdateInstaller
         sb.AppendLine($"$staging = {Q(stagingDir)}; $app = {Q(appDir)}; $exe = {Q(exeName)}");
         sb.AppendLine("$backup = Join-Path $app '.update-backup'");
         sb.AppendLine("$result = Join-Path $app '" + ResultFileName + "'");
+        // 成功・失敗のどちらでも、画面と（止めていたなら）常駐を元どおり起動する。常駐は二重起動しないので、動いたままでも害はない
+        sb.AppendLine("function Relaunch { Start-Process (Join-Path $app $exe)" + (restartTray ? "; Start-Process (Join-Path $app $exe) -ArgumentList '/tray'" : "") + " }");
         sb.AppendLine("function Finish($ok, $msg) { try { $head = if ($ok) { 'OK' } else { 'NG' }; [IO.File]::WriteAllText($result, $head + [Environment]::NewLine + $msg, (New-Object Text.UTF8Encoding($true))) } catch { } }");
         sb.AppendLine($"try {{ Wait-Process -Id {processId} -Timeout 60 }} catch {{ }}");
         // 常駐（Tally.exe /tray）やスケジュール実行中の tally-cli が、同じフォルダのファイルを掴んだままだと上書きに失敗する。終わるのを待つ
@@ -79,7 +81,7 @@ public static class UpdateInstaller
         sb.AppendLine("  $busy = @(Get-Process -Name 'Tally','tally-cli' -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID -and $_.Path -and $_.Path.StartsWith($app, [StringComparison]::OrdinalIgnoreCase) })");
         sb.AppendLine("  if ($busy.Count -gt 0) { Start-Sleep -Seconds 1 }");
         sb.AppendLine("} while ($busy.Count -gt 0 -and (Get-Date) -lt $deadline)");
-        sb.AppendLine("if ($busy.Count -gt 0) { Finish $false ('更新を中止しました。まだ動いている Tally（' + (($busy | ForEach-Object { $_.ProcessName }) -join '、') + '）を終了してから、もう一度更新してください。'); Start-Process (Join-Path $app $exe); exit 1 }");
+        sb.AppendLine("if ($busy.Count -gt 0) { Finish $false ('更新を中止しました。まだ動いている Tally（' + (($busy | ForEach-Object { $_.ProcessName }) -join '、') + '）を終了してから、もう一度更新してください。'); Relaunch; exit 1 }");
         sb.AppendLine("if (Test-Path $backup) { Remove-Item $backup -Recurse -Force }");
         sb.AppendLine("New-Item -ItemType Directory -Path $backup | Out-Null");
         sb.AppendLine("$files = Get-ChildItem $staging -Recurse -File");
@@ -97,14 +99,13 @@ public static class UpdateInstaller
         sb.AppendLine("  $err = $_.Exception.Message");
         sb.AppendLine("  foreach ($rel in $done) { $b = Join-Path $backup $rel; $t = Join-Path $app $rel; if (Test-Path $b) { Copy-Item $b $t -Force } else { Remove-Item $t -Force -ErrorAction SilentlyContinue } }");
         sb.AppendLine("  Finish $false ('更新に失敗したため、元の状態に戻しました: ' + $err)");
-        sb.AppendLine("  Start-Process (Join-Path $app $exe)");
+        sb.AppendLine("  Relaunch");
         sb.AppendLine("  exit 1");
         sb.AppendLine("}");
         sb.AppendLine("Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue");
         sb.AppendLine("Remove-Item $backup -Recurse -Force -ErrorAction SilentlyContinue");
         sb.AppendLine("Finish $true '更新しました。'");
-        sb.AppendLine("Start-Process (Join-Path $app $exe)");
-        if (restartTray) sb.AppendLine("Start-Process (Join-Path $app $exe) -ArgumentList '/tray'");
+        sb.AppendLine("Relaunch");
         return sb.ToString();
     }
 }

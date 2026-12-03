@@ -117,6 +117,8 @@ public sealed class UpdateTests : IDisposable
         Assert.Contains("Finish $false", s); Assert.Contains("Finish $true", s);
         Assert.Contains("-ArgumentList '/tray'", s);
         Assert.DoesNotContain("-ArgumentList '/tray'", UpdateInstaller.BuildApplyScript(1234, @"C:\tmp\st", @"C:\T"));
+        // 失敗（待ち切れず中止・差し替えに失敗して復元）のどちらでも、常駐を再開する
+        Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(s, @"Relaunch(;|\r?\n)").Count);
     }
 
     [Fact]
