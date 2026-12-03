@@ -24,7 +24,7 @@ public sealed class FormulaCompareForm : Form
     {
         Text = "Tally - 数式比較";
         Width = 1100; Height = 650;
-        FormKit.SetIcon(this);
+        FormKit.SetIcon(this); FormKit.RememberPlacement(this, "数式比較");
         FormKit.EnableDrop(_pathOld); FormKit.EnableDrop(_pathNew);
         const string filter = "Excel|*.xlsx;*.xlsm|すべて|*.*";
 

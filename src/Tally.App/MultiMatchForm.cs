@@ -29,7 +29,7 @@ public sealed class MultiMatchForm : Form
     {
         Text = "Tally - 3表以上の照合";
         Width = 1100; Height = 700;
-        FormKit.SetIcon(this);
+        FormKit.SetIcon(this); FormKit.RememberPlacement(this, "3表照合");
 
         _sources.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "ファイル", ReadOnly = true, FillWeight = 40 });
         _sources.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "シート（空欄=先頭）", FillWeight = 14 });

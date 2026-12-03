@@ -31,7 +31,7 @@ public sealed class CheckForm : Form
     {
         Text = "Tally - 単体チェック";
         Width = 1000; Height = 760;
-        FormKit.SetIcon(this);
+        FormKit.SetIcon(this); FormKit.RememberPlacement(this, "単体チェック");
         FormKit.EnableDrop(_path);
 
         var typeCol = new DataGridViewComboBoxColumn { HeaderText = "種類", FlatStyle = FlatStyle.Flat, FillWeight = 22 };

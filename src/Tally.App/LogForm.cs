@@ -16,7 +16,7 @@ public sealed class LogForm : Form
     {
         _logPath = logPath;
         Text = "Tally - 実行ログ"; Width = 1100; Height = 600;
-        FormKit.SetIcon(this);
+        FormKit.SetIcon(this); FormKit.RememberPlacement(this, "実行ログ");
         foreach (var h in new[] { "日時", "ジョブ", "結果", "A", "B", "内容" }) _grid.Columns.Add(h, h);
         _grid.CellValueNeeded += (_, e) =>
         {

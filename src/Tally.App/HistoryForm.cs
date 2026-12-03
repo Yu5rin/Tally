@@ -42,7 +42,7 @@ public sealed class HistoryForm : Form
         _dbPath = dbPath;
         Text = "Tally - 履歴";
         Width = 1200; Height = 760;
-        FormKit.SetIcon(this);
+        FormKit.SetIcon(this); FormKit.RememberPlacement(this, "履歴");
 
         foreach (var h in new[] { "日時", "プリセット", "A", "B", "一致", "相違", "Aのみ", "Bのみ", "要確認" }) _runs.Columns.Add(h, h);
         _runs.CellValueNeeded += (_, e) =>

@@ -1,3 +1,5 @@
+using Tally.Core.Update;
+
 namespace Tally.App;
 
 /// <summary>各画面で共通に使う小さな部品（ファイルのドロップ・参照ボタン・保存先の確認）。</summary>
@@ -46,6 +48,36 @@ internal static class FormKit
             p.Controls.Add(browse);
         }
         return p;
+    }
+
+    /// <summary>前回閉じたときの位置と大きさで開き、閉じるときに覚える。外したモニターに隠れる位置や、画面からはみ出す大きさでは開かない。
+    /// 最大化・最小化で閉じたときは、元の大きさ（RestoreBounds）を覚える。キーは画面ごとに変える。</summary>
+    public static void RememberPlacement(Form f, string key)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "window-state.json");
+        // 開く前（コンストラクターの中）で位置を決める。Load まで待つと、既定の位置で一度出てから動く
+        try
+        {
+            if (WindowPlacements.Load(path).Items.TryGetValue(key, out var p))
+            {
+                var areas = Screen.AllScreens.Select(s => s.WorkingArea).ToList();
+                if (WindowPlacements.Fit(p, areas, f.MinimumSize.IsEmpty ? new Size(400, 300) : f.MinimumSize) is { } r)
+                {
+                    f.StartPosition = FormStartPosition.Manual; f.Bounds = r;
+                    if (p.Maximized) f.WindowState = FormWindowState.Maximized;
+                }
+            }
+        }
+        catch { /* 位置を戻せなくても、既定の位置で開く */ }
+        f.FormClosing += (_, _) =>
+        {
+            try
+            {
+                var b = f.WindowState == FormWindowState.Normal ? f.Bounds : f.RestoreBounds;
+                WindowPlacements.Remember(path, key, new WindowPlacement(b.X, b.Y, b.Width, b.Height, f.WindowState == FormWindowState.Maximized));
+            }
+            catch { }
+        };
     }
 
     public static void SetIcon(Form f)
