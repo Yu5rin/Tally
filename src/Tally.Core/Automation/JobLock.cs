@@ -17,7 +17,8 @@ public static class JobLock
             // 他のプロセスが同じファイルを開けないよう、共有なしで開く。閉じれば消える
             return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
         }
-        catch (IOException) { return null; }
+        catch (IOException) when (File.Exists(path)) { return null; }   // ロックファイルがあるのに開けない＝別のプロセスが処理中
+        // 一時フォルダが無い・パスが長すぎる・空きがない等は「処理中」ではないので、そのまま例外にして利用者に知らせる
         catch (UnauthorizedAccessException) { return null; }
     }
 }

@@ -17,7 +17,11 @@ public static class JobCycle
     public static List<JobCycleResult> RunOnce(JobRegistry registry, string presetsDir, DateTime? now = null)
     {
         var results = new List<JobCycleResult>();
-        foreach (var job in registry.List().Jobs.Where(j => j.Config.Enabled))
+        var (all, loadErrors) = registry.List();
+        // 読めないジョブ設定は黙って外さず、エラーとして知らせる
+        foreach (var msg in loadErrors)
+            results.Add(new JobCycleResult(new FolderJobConfig { Name = msg.Split(':')[0] }, Array.Empty<FolderJobEntry>(), "ジョブ設定を読めません: " + msg));
+        foreach (var job in all.Where(j => j.Config.Enabled))
         {
             try
             {

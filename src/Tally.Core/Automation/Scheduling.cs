@@ -26,7 +26,7 @@ public static class Scheduling
         if (t < TimeSpan.Zero || t >= TimeSpan.FromHours(24)) throw new FormatException("時刻は 00:00〜23:59 で指定してください。");
         foreach (var p in new[] { cliPath, jobFile, presetsDir })
             if (p.Contains('"')) throw new ArgumentException("パスに二重引用符は使えません: " + p);
-        var tr = $"\"{cliPath}\" /job \"{jobFile}\" /presets \"{presetsDir}\"";
+        var tr = $"{Q(cliPath)} /job {Q(jobFile)} /presets {Q(presetsDir)}";
         if (tr.Length > MaxTaskRunLength)
             throw new ArgumentException($"実行コマンドが長すぎます（{tr.Length}文字。上限{MaxTaskRunLength}文字）。Tally を浅いフォルダに置くか、ジョブ名を短くしてください。");
         var args = new List<string> { "/Create", "/F", "/TN", TaskName(jobName), "/SC" };
@@ -36,6 +36,9 @@ public static class Scheduling
         args.Add("/TR"); args.Add(tr);
         return args.ToArray();
     }
+
+    /// <summary>引用符で囲む。末尾の「\」は、閉じる引用符をエスケープしないよう2つにする（例: D:\ → "D:\\"）。</summary>
+    private static string Q(string path) => "\"" + path + new string('\\', path.Length - path.TrimEnd('\\').Length) + "\"";
 
     public static string[] DeleteArgs(string jobName) => new[] { "/Delete", "/F", "/TN", TaskName(jobName) };
 

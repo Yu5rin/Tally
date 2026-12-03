@@ -129,4 +129,45 @@ public sealed class AutomationTests : IDisposable
         Assert.Equal(new[] { "/Delete", "/F", "/TN", @"Tally\月次" }, Scheduling.DeleteArgs("月次"));
         Assert.Equal("\"C:\\T\\Tally.exe\" /tray", AutoStart.Command(@"C:\T\Tally.exe"));
     }
+
+    [Fact]
+    public void 壊れたジョブ設定は_常駐の周期でエラーとして返る()
+    {
+        var reg = new JobRegistry(P("jobs"));
+        reg.Save(Job("月次"), null);
+        File.WriteAllText(Path.Combine(P("jobs"), "b.json"), "{bad");
+        var res = JobCycle.RunOnce(reg, P("presets"));
+        Assert.Contains(res, r => r.Error != null && r.Job.Name == "b.json");
+        Assert.Equal(NotificationLevel.Error, JobCycle.Decide(res.First(r => r.Error != null && r.Job.Name == "b.json"))!.Level);
+    }
+
+    [Fact]
+    public void 一時フォルダが使えないときは_処理中ではなくエラーにする()
+    {
+        var old = Environment.GetEnvironmentVariable("TMPDIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TMPDIR", P("存在しない"));
+            Assert.ThrowsAny<IOException>(() => JobLock.TryAcquire(Job()));
+        }
+        finally { Environment.SetEnvironmentVariable("TMPDIR", old); }
+    }
+
+    [Fact]
+    public void 末尾が円記号のパスも_引用符を壊さずに渡す()
+    {
+        var a = Scheduling.CreateArgs("a", @"C:\T\cli.exe", @"C:\T\j.json", @"D:\", "07:00", ScheduleFrequency.Daily);
+        Assert.EndsWith("/presets \"D:\\\\\"", a[^1]);
+    }
+
+    [Fact]
+    public void 共有ログへの追記は_BOMを1回だけ付け_開いたままでも追記できる()
+    {
+        SharedFile.AppendLine(P("s.tsv"), "1行目");
+        using var hold = new FileStream(P("s.tsv"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        SharedFile.AppendLine(P("s.tsv"), "2行目");
+        Assert.Equal(new[] { "1行目", "2行目" }, SharedFile.ReadAllLines(P("s.tsv")).Select(x => x.TrimStart('\uFEFF')).ToArray());
+        var bytes = File.ReadAllBytes(P("s.tsv"));
+        Assert.Equal(1, Enumerable.Range(0, bytes.Length - 2).Count(i => bytes[i] == 0xEF && bytes[i + 1] == 0xBB && bytes[i + 2] == 0xBF));
+    }
 }
