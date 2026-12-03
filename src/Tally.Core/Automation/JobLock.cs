@@ -7,11 +7,11 @@ namespace Tally.Core.Automation;
 public static class JobLock
 {
     /// <summary>ロックを取れたら、その解放用のオブジェクトを返す。別のプロセスが持っていれば null。</summary>
-    public static IDisposable? TryAcquire(FolderJobConfig cfg)
+    public static IDisposable? TryAcquire(FolderJobConfig cfg, string? lockDirectory = null)
     {
         var key = $"{cfg.Name}|{Path.GetFullPath(cfg.WatchFolder.Length == 0 ? "." : cfg.WatchFolder).TrimEnd('/', '\\')}".ToLowerInvariant();
         var name = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..24];
-        var path = Path.Combine(Path.GetTempPath(), $"tally-job-{name}.lock");
+        var path = Path.Combine(lockDirectory ?? Path.GetTempPath(), $"tally-job-{name}.lock");
         try
         {
             // 他のプロセスが同じファイルを開けないよう、共有なしで開く。閉じれば消える

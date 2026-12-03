@@ -144,15 +144,8 @@ public sealed class AutomationTests : IDisposable
     [Fact]
     public void 一時フォルダが使えないときは_処理中ではなくエラーにする()
     {
-        // 一時フォルダの環境変数は OS で違う（Windows は TMP/TEMP、Linux は TMPDIR）ので、すべて差し替える
-        var names = new[] { "TMP", "TEMP", "TMPDIR" };
-        var old = names.ToDictionary(n => n, Environment.GetEnvironmentVariable);
-        try
-        {
-            foreach (var n in names) Environment.SetEnvironmentVariable(n, P("存在しない"));
-            Assert.ThrowsAny<IOException>(() => JobLock.TryAcquire(Job()));
-        }
-        finally { foreach (var n in names) Environment.SetEnvironmentVariable(n, old[n]); }
+        // 環境変数はテスト全体で共有されるため差し替えず、ロックの置き場所を引数で渡す
+        Assert.ThrowsAny<IOException>(() => JobLock.TryAcquire(Job(), P("存在しない")));
     }
 
     [Fact]
