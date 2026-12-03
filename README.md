@@ -13,7 +13,7 @@ Excel・CSVの表を突き合わせ、一致・相違・片方のみを自動で
 画面（Tally.exe）で使えるのは、現在は表の突合・プリセット・Excel出力です。文書比較などは画面が未実装で、エンジンのみです。
 
 ## 動作環境・インストール
-Windows 10 / 11（64bit）。.NET のインストールは不要です。リリースの zip を展開し、`Tally.exe` を起動します。通信は一切行いません。更新するときは、新しい zip を同じ場所に上書き展開してください（`presets` フォルダはそのまま使えます）。
+Windows 10 / 11（64bit）と、[.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)（x64）が必要です。リリースの zip を展開し、`Tally.exe` を起動します。通信は一切行いません。更新するときは、新しい zip を同じ場所に上書き展開してください（`presets` フォルダはそのまま使えます）。
 
 ## コマンドライン
 ```powershell
