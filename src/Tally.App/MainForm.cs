@@ -214,10 +214,22 @@ public sealed class MainForm : Form
         about.Click += (_, _) => MessageBox.Show(this, $"Tally {UpdateController.Current}\n通信は、更新の確認とダウンロードのときだけ GitHub に対して行います。", "バージョン情報");
         var help = new ToolStripMenuItem("ヘルプ(&H)");
         help.DropDownItems.AddRange(new ToolStripItem[] { check, fromZip, auto, new ToolStripSeparator(), about });
-        var docCompare = new ToolStripMenuItem("文書比較(&D)…");
-        docCompare.Click += (_, _) => new DocCompareForm().Show(this);
+        ToolStripMenuItem Tool(string label, Func<Form> make)
+        {
+            var m = new ToolStripMenuItem(label);
+            m.Click += (_, _) => make().Show(this);
+            return m;
+        }
         var tools = new ToolStripMenuItem("ツール(&T)");
-        tools.DropDownItems.Add(docCompare);
+        tools.DropDownItems.AddRange(new ToolStripItem[]
+        {
+            Tool("文書比較(&D)…", () => new DocCompareForm()),
+            Tool("フォルダ比較(&F)…", () => new FolderCompareForm()),
+            Tool("数式比較(&M)…", () => new FormulaCompareForm()),
+            new ToolStripSeparator(),
+            Tool("単体チェック(&C)…", () => new CheckForm()),
+            Tool("3表以上の照合(&3)…", () => new MultiMatchForm()),
+        });
         var menu = new MenuStrip { Dock = DockStyle.Top };
         menu.Items.Add(tools);
         menu.Items.Add(help);

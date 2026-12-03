@@ -1,0 +1,119 @@
+using System.Globalization;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Tally.Core.Matching;
+
+namespace Tally.Core.Checking;
+
+/// <summary>画面の1行分のルール指定。列は見出し名を「、」か「,」で区切り、パラメータは種類ごとの書式（下の Types を参照）。</summary>
+public sealed record CheckRuleSpec(string Type, string Columns, string Param);
+
+/// <summary>画面の入力（種類・列名・パラメータの文字列）から CheckRule を作り、保存・復元する。保存形式は CheckRule の JSON（type で種類を区別）。</summary>
+public static class CheckRuleBuilder
+{
+    public sealed record TypeInfo(string Type, string Label, bool MultiColumn, string ParamHint);
+
+    public static readonly IReadOnlyList<TypeInfo> Types = new[]
+    {
+        new TypeInfo("duplicate", "重複", true, ""),
+        new TypeInfo("required", "必須（空欄）", true, ""),
+        new TypeInfo("length", "桁数・文字数", false, "桁数（例: 8）"),
+        new TypeInfo("formatMix", "書式の揺れ", false, ""),
+        new TypeInfo("range", "値の範囲", false, "最小~最大（例: 0~100、日付は 2020/1/1~2030/12/31。片方だけも可）"),
+        new TypeInfo("allowed", "許可リスト", false, "許可する値を「、」区切り（例: A、B、C）"),
+        new TypeInfo("outlier", "外れ値", false, "標準偏差の何倍か（既定 3）"),
+    };
+
+    public static string Label(string type) => Types.FirstOrDefault(t => t.Type == type)?.Label ?? type;
+
+    private static int[] Resolve(string columns, IReadOnlyList<string> headers, bool multi)
+    {
+        var names = columns.Split(new[] { '、', ',', '，' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (names.Length == 0) throw new FormatException("列を指定してください。");
+        if (!multi && names.Length > 1) throw new FormatException("この種類は列を1つだけ指定してください。");
+        return names.Select(n =>
+        {
+            var i = headers.ToList().IndexOf(n);
+            if (i < 0) throw new FormatException($"列「{n}」が見つかりません。見出し: {string.Join("、", headers)}");
+            return i;
+        }).ToArray();
+    }
+
+    public static CheckRule Build(CheckRuleSpec s, IReadOnlyList<string> headers)
+    {
+        var info = Types.FirstOrDefault(t => t.Type == s.Type) ?? throw new FormatException("未対応のルール種類です: " + s.Type);
+        var cols = Resolve(s.Columns, headers, info.MultiColumn);
+        var p = (s.Param ?? "").Trim();
+        switch (s.Type)
+        {
+            case "duplicate": return new DuplicateRule { Columns = cols.ToList() };
+            case "required": return new RequiredRule { Columns = cols.ToList() };
+            case "formatMix": return new FormatMixRule { Column = cols[0] };
+            case "length":
+                if (!int.TryParse(p, NumberStyles.Integer, CultureInfo.InvariantCulture, out var len) || len <= 0) throw new FormatException("桁数は1以上の整数で指定してください。");
+                return new LengthRule { Column = cols[0], Length = len };
+            case "allowed":
+                var list = p.Split(new[] { '、', ',', '，' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+                if (list.Count == 0) throw new FormatException("許可する値を指定してください。");
+                return new AllowedListRule { Column = cols[0], Allowed = list };
+            case "outlier":
+                if (p.Length == 0) return new OutlierRule { Column = cols[0] };
+                if (!double.TryParse(p, NumberStyles.Float, CultureInfo.InvariantCulture, out var sg) || sg <= 0) throw new FormatException("標準偏差の倍率は正の数で指定してください。");
+                return new OutlierRule { Column = cols[0], Sigma = sg };
+            default:
+                return BuildRange(cols[0], p);
+        }
+    }
+
+    private static RangeRule BuildRange(int col, string p)
+    {
+        var parts = p.Split('~', '〜', '～');
+        if (parts.Length != 2 || (parts[0].Trim().Length == 0 && parts[1].Trim().Length == 0)) throw new FormatException("範囲は「最小~最大」の形で指定してください（片方だけも可）。");
+        var lo = parts[0].Trim(); var hi = parts[1].Trim();
+        var r = new RangeRule { Column = col };
+        decimal d;
+        if ((lo.Length == 0 || decimal.TryParse(lo, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) && (hi.Length == 0 || decimal.TryParse(hi, NumberStyles.Float, CultureInfo.InvariantCulture, out d)))
+        {
+            if (lo.Length > 0) r.Min = decimal.Parse(lo, NumberStyles.Float, CultureInfo.InvariantCulture);
+            if (hi.Length > 0) r.Max = decimal.Parse(hi, NumberStyles.Float, CultureInfo.InvariantCulture);
+            if (r.Min > r.Max) throw new FormatException("最小が最大より大きくなっています。");
+            return r;
+        }
+        DateTime? Date(string s) => s.Length == 0 ? null : Normalizer.TryParseDate(s, out var dt) ? dt : throw new FormatException($"数値でも日付でもありません: {s}");
+        r.DateMin = Date(lo); r.DateMax = Date(hi);
+        if (r.DateMin > r.DateMax) throw new FormatException("最小が最大より大きくなっています。");
+        return r;
+    }
+
+    /// <summary>保存したルールを画面の行に戻す。</summary>
+    public static CheckRuleSpec Describe(CheckRule rule, IReadOnlyList<string> headers)
+    {
+        string H(int c) => c >= 0 && c < headers.Count ? headers[c] : $"列{c + 1}";
+        string Hs(IEnumerable<int> cs) => string.Join("、", cs.Select(H));
+        return rule switch
+        {
+            DuplicateRule d => new("duplicate", Hs(d.Columns), ""),
+            RequiredRule r => new("required", Hs(r.Columns), ""),
+            LengthRule l => new("length", H(l.Column), l.Length.ToString(CultureInfo.InvariantCulture)),
+            FormatMixRule f => new("formatMix", H(f.Column), ""),
+            RangeRule g when g.DateMin != null || g.DateMax != null =>
+                new("range", H(g.Column), $"{g.DateMin:yyyy/M/d}~{g.DateMax:yyyy/M/d}"),
+            RangeRule g => new("range", H(g.Column), $"{g.Min?.ToString(CultureInfo.InvariantCulture)}~{g.Max?.ToString(CultureInfo.InvariantCulture)}"),
+            AllowedListRule a => new("allowed", H(a.Column), string.Join("、", a.Allowed)),
+            OutlierRule o => new("outlier", H(o.Column), o.Sigma.ToString(CultureInfo.InvariantCulture)),
+            _ => throw new NotSupportedException("未対応のルールです: " + rule.GetType().Name),
+        };
+    }
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,   // 日本語を読める形で保存
+    };
+
+    public static void Save(string path, IReadOnlyList<CheckRule> rules) =>
+        File.WriteAllText(path, JsonSerializer.Serialize(rules.ToList(), Json));
+
+    public static List<CheckRule> Load(string path) =>
+        JsonSerializer.Deserialize<List<CheckRule>>(File.ReadAllText(path), Json) ?? new();
+}
