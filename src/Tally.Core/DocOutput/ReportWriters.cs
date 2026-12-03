@@ -28,12 +28,14 @@ public static class ReportWriters
         sb.Append("<!DOCTYPE html><html lang=\"ja\"><head><meta charset=\"utf-8\"><title>新旧比較レポート</title><style>")
           .Append("body{font-family:'Yu Gothic','Meiryo',sans-serif;margin:24px;color:#222}h1{font-size:20px}")
           .Append("table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #bbb;padding:6px 8px;vertical-align:top;font-size:13px}")
-          .Append("th{background:#e7e6e6}.cover td:first-child{background:#f3f3f3;width:140px}.rev{color:#070}")
+          .Append("th{background:#e7e6e6}.cover td:first-child{background:#f3f3f3;width:140px}.rev{color:#070}.warn{margin-top:12px;padding:8px 12px;border:1px solid #c60;background:#fff4e5;font-size:13px}")
           .Append("</style></head><body><h1>新旧比較レポート</h1><table class=\"cover\">");
         sb.Append($"<tr><td>旧版</td><td>{E(m.OldName)}（更新 {m.OldModified:yyyy-MM-dd HH:mm}）</td></tr>");
         sb.Append($"<tr><td>新版</td><td>{E(m.NewName)}（更新 {m.NewModified:yyyy-MM-dd HH:mm}）</td></tr>");
         sb.Append($"<tr><td>比較日時</td><td>{m.ComparedAt:yyyy-MM-dd HH:mm:ss}</td></tr>");
         sb.Append($"<tr><td>件数</td><td>{E(string.Join(" / ", m.Counts.Select(c => $"{c.Key} {c.Value}件")))}</td></tr></table>");
+        if (m.Warnings.Count > 0)
+            sb.Append("<div class=\"warn\"><b>注意（比較できていない箇所があります）</b><ul>").Append(string.Concat(m.Warnings.Select(x => $"<li>{E(x)}</li>"))).Append("</ul></div>");
         sb.Append("<table><tr><th>No</th><th>種別</th><th>箇所</th><th>旧</th><th>新</th><th>備考</th></tr>");
         foreach (var r in m.Rows)
         {
@@ -62,6 +64,11 @@ public static class ReportWriters
         var r = 1;
         foreach (var (k, v) in info) { cover.Cell(r, 1).Value = k; cover.Cell(r, 1).Style.Font.Bold = true; cover.Cell(r, 2).Value = v; r++; }
         foreach (var c in m.Counts) { cover.Cell(r, 1).Value = c.Key; cover.Cell(r, 1).Style.Font.Bold = true; cover.Cell(r, 2).Value = c.Value; r++; }
+        if (m.Warnings.Count > 0)
+        {
+            cover.Cell(r, 1).Value = "注意"; cover.Cell(r, 1).Style.Font.Bold = true; cover.Cell(r, 1).Style.Font.FontColor = XLColor.Red;
+            foreach (var wn in m.Warnings) { cover.Cell(r, 2).Value = wn; cover.Cell(r, 2).Style.Font.FontColor = XLColor.Red; r++; }
+        }
         cover.Columns().AdjustToContents();
 
         var ws = wb.AddWorksheet("新旧対照表");
@@ -116,6 +123,7 @@ public static class ReportWriters
         body.Append(Para($"新版: {m.NewName}（更新 {m.NewModified:yyyy-MM-dd HH:mm}）"));
         body.Append(Para($"比較日時: {m.ComparedAt:yyyy-MM-dd HH:mm:ss}"));
         body.Append(Para("件数: " + string.Join(" / ", m.Counts.Select(c => $"{c.Key} {c.Value}件"))));
+        foreach (var wn in m.Warnings) body.Append(Para("注意: " + wn, bold: true));
 
         var table = new W.Table(new W.TableProperties(
             new W.TableBorders(

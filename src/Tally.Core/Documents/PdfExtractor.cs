@@ -9,20 +9,66 @@ public sealed record PdfWord(string Text, Box Box);
 /// <summary>テキストPDF: ページ・座標付きでテキストを抽出する。行をまとめて段落にする。</summary>
 public static class PdfExtractor
 {
-    public static DocumentContent Read(string path)
+    /// <summary>この文字数に満たないページは、文字の無い（スキャンされた）ページとみなしてOCRにかける。</summary>
+    public const int MinTextChars = 5;
+
+    /// <summary>文字が少ないが、画像が大きいページを「画像が主」とみなす上限（文字数）。</summary>
+    public const int ImageHeavyTextChars = 50;
+
+    public static DocumentContent Read(string path, IPdfOcr? ocr = null)
     {
         using var fs = DocumentReader.OpenShared(path);
         var ms = new MemoryStream();
         fs.CopyTo(ms);
+        var bytes = ms.ToArray();   // PdfPig と OCR に同じ内容を渡す（共有読み取りで1回だけ読む）
         ms.Position = 0;
         using var pdf = PdfDocument.Open(ms);
         var doc = new DocumentContent { Name = Path.GetFileName(path), Path = path, Modified = File.GetLastWriteTime(path) };
+        IPdfOcrSession? session = null;
+        string? ocrDisabled = null;
         foreach (var page in pdf.GetPages())
         {
             var words = page.GetWords()
                 .Where(w => w.Text.Trim().Length > 0)
                 .Select(w => new PdfWord(w.Text, new Box(w.BoundingBox.Left, w.BoundingBox.Bottom, w.BoundingBox.Width, w.BoundingBox.Height)))
                 .ToList();
+            var isOcr = false;
+            var textChars = words.Sum(w => w.Text.Trim().Length);
+            if (textChars < MinTextChars)
+            {
+                if (ocrDisabled != null)
+                    doc.Warnings.Add($"{page.Number}ページもOCRできませんでした。");
+                else if (ocr == null)
+                    doc.Warnings.Add($"{page.Number}ページに文字がありません（スキャンされた画像の可能性があります。OCRが使えないため比較できません）。");
+                else
+                {
+                    try
+                    {
+                        session ??= ocr.Open(bytes);
+                        var rec = session.Recognize(page.Number, page.Width, page.Height)
+                            .Where(w => w.Text.Trim().Length > 0).ToList();
+                        if (rec.Count > 0) { words = rec; isOcr = true; }
+                        else if (words.Count == 0) doc.Warnings.Add($"{page.Number}ページから文字を認識できませんでした（白紙の可能性があります）。");
+                    }
+                    catch (OcrUnavailableException ex)
+                    {
+                        // 同じ理由を全ページに繰り返さない。最初の1回だけ理由を書き、以降のページは短く書く
+                        doc.Warnings.Add($"{page.Number}ページはOCRできませんでした: {ex.Message}");
+                        ocrDisabled = ex.Message;
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        // 壊れたページなどで全体の読み込みを止めない。このページだけ警告にする
+                        doc.Warnings.Add($"{page.Number}ページのOCRに失敗しました: {ex.Message}");
+                    }
+                }
+            }
+            else if (textChars < ImageHeavyTextChars && ImageCoverage(page) >= 0.5)
+            {
+                // 画像が主で、文字のレイヤーが少ないページ（スキャン画像に受付印やページ番号だけ文字が重なっている等）。
+                // 文字のレイヤーをOCR結果で置き換えると誤認識を持ち込むので、警告だけにする
+                doc.Warnings.Add($"{page.Number}ページは画像が主で、文字が少ししかありません。画像の中の文字は比較されていない可能性があります。");
+            }
             var n = 0;
             foreach (var para in Paragraphs(Lines(words)))
             {
@@ -39,11 +85,23 @@ public static class PdfExtractor
                 doc.Blocks.Add(new TextBlock
                 {
                     Index = doc.Blocks.Count, Kind = kind, Text = text, Page = page.Number, Box = box,
-                    Location = $"{page.Number}ページ 段落{n}", Source = para.SelectMany(l => l).ToList(),
+                    Location = $"{page.Number}ページ 段落{n}" + (isOcr ? "（OCR）" : ""), IsOcr = isOcr, Source = para.SelectMany(l => l).ToList(),
                 });
             }
         }
+        session?.Dispose();
         return doc;
+    }
+
+    /// <summary>ページ面積に対する画像の占有率（0〜1）。</summary>
+    private static double ImageCoverage(UglyToad.PdfPig.Content.Page page)
+    {
+        var area = page.Width * page.Height;
+        if (area <= 0) return 0;
+        var covered = 0.0;
+        try { foreach (var img in page.GetImages()) covered += Math.Max(0, img.Bounds.Width) * Math.Max(0, img.Bounds.Height); }
+        catch { return 0; }   // 画像の取得に失敗しても読み込み全体は止めない
+        return Math.Min(1.0, covered / area);
     }
 
     /// <summary>ベースラインが近い単語を同じ行にまとめる。上の行から順に返す。</summary>

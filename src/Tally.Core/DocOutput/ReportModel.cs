@@ -40,6 +40,11 @@ public sealed class ReportModel
     public DateTime ComparedAt { get; init; }
     public Dictionary<string, int> Counts { get; init; } = new();
     public List<ReportRow> Rows { get; init; } = new();
+    /// <summary>読み込み時の警告（OCRが使えず比較できないページなど）。レポートに必ず載せる。</summary>
+    public List<string> Warnings { get; init; } = new();
+
+    internal static List<string> CollectWarnings(DocumentContent oldDoc, DocumentContent newDoc) =>
+        oldDoc.Warnings.Select(w => $"旧版: {w}").Concat(newDoc.Warnings.Select(w => $"新版: {w}")).ToList();
 
     public static ReportModel From(DocDiffResult r, DateTime now)
     {
@@ -52,7 +57,7 @@ public sealed class ReportModel
         {
             OldName = r.OldDoc.Name, NewName = r.NewDoc.Name, OldModified = r.OldDoc.Modified, NewModified = r.NewDoc.Modified, ComparedAt = now,
             Counts = new() { ["追加"] = r.Count(DiffType.Added), ["削除"] = r.Count(DiffType.Deleted), ["変更"] = r.Count(DiffType.Changed), ["移動"] = r.Count(DiffType.Moved) },
-            Rows = rows,
+            Rows = rows, Warnings = CollectWarnings(r.OldDoc, r.NewDoc),
         };
     }
 
@@ -119,7 +124,7 @@ public sealed class ReportModel
                 ["追加されたスライド"] = r.Count(SlideChangeKind.Added), ["削除されたスライド"] = r.Count(SlideChangeKind.Deleted),
                 ["並び替え"] = r.Items.Count(i => i.Reordered), ["内容が変わったスライド"] = r.Count(SlideChangeKind.Changed),
             },
-            Rows = rows,
+            Rows = rows, Warnings = CollectWarnings(r.OldDoc, r.NewDoc),
         };
     }
 

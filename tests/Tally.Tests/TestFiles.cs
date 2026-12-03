@@ -113,7 +113,10 @@ internal static class TestFiles
     }
 
     /// <summary>標準フォント(Helvetica)で、(テキスト, x, y)を指定位置に書いた1ページ以上のPDF。PDF座標は左下原点。</summary>
-    public static void Pdf(string path, params (string Text, int X, int Y)[][] pages)
+    public static void Pdf(string path, params (string Text, int X, int Y)[][] pages) => PdfRotated(path, 0, pages);
+
+    /// <summary>/Rotate（0/90/180/270）付きのPDF。</summary>
+    public static void PdfRotated(string path, int rotate, params (string Text, int X, int Y)[][] pages)
     {
         var objs = new List<string>();
         var kids = new List<int>();
@@ -129,7 +132,7 @@ internal static class TestFiles
             var c = content.ToString();
             var pageNo = objs.Count + 1;
             kids.Add(pageNo);
-            objs.Add($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents {pageNo + 1} 0 R >>");
+            objs.Add($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Rotate {rotate} /Resources << /Font << /F1 3 0 R >> >> /Contents {pageNo + 1} 0 R >>");
             objs.Add($"<< /Length {c.Length} >>\nstream\n{c}endstream");
         }
         objs[1] = $"<< /Type /Pages /Kids [{string.Join(" ", kids.Select(k => $"{k} 0 R"))}] /Count {kids.Count} >>";
@@ -141,6 +144,29 @@ internal static class TestFiles
             offsets.Add(sb.Length);
             sb.Append($"{i + 1} 0 obj\n{objs[i]}\nendobj\n");
         }
+        var xref = sb.Length;
+        sb.Append($"xref\n0 {objs.Count + 1}\n0000000000 65535 f \n");
+        foreach (var o in offsets) sb.Append($"{o:D10} 00000 n \n");
+        sb.Append($"trailer\n<< /Size {objs.Count + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        File.WriteAllBytes(path, Encoding.ASCII.GetBytes(sb.ToString()));
+    }
+
+    /// <summary>ページ全面に1つの画像（1x1の灰色を拡大）を置き、その上に文字を重ねたPDF。スキャン画像に文字のレイヤーが少しだけ重なったページの再現用。</summary>
+    public static void PdfWithFullPageImage(string path, string overlayText)
+    {
+        var content = $"q 595 0 0 842 0 0 cm /Im1 Do Q\nBT /F1 12 Tf 72 40 Td ({overlayText}) Tj ET\n";
+        var objs = new List<string>
+        {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [4 0 R] /Count 1 >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> /XObject << /Im1 6 0 R >> >> /Contents 5 0 R >>",
+            $"<< /Length {content.Length} >>\nstream\n{content}endstream",
+            "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length 3 >>\nstream\n80>\nendstream",
+        };
+        var sb = new StringBuilder("%PDF-1.4\n");
+        var offsets = new List<int>();
+        for (var i = 0; i < objs.Count; i++) { offsets.Add(sb.Length); sb.Append($"{i + 1} 0 obj\n{objs[i]}\nendobj\n"); }
         var xref = sb.Length;
         sb.Append($"xref\n0 {objs.Count + 1}\n0000000000 65535 f \n");
         foreach (var o in offsets) sb.Append($"{o:D10} 00000 n \n");
