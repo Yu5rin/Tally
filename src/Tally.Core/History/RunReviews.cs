@@ -21,6 +21,9 @@ public sealed class RunReviews
     public bool IsChecked(string key) => Get(key)?.Checked ?? false;
     public string Memo(string key) => Get(key)?.Memo ?? "";
     public string Reviewer(string key) => Get(key)?.Reviewer ?? "";
+    /// <summary>いまの確認記録の写し（キー順）。出力の「確認記録」シートに使う。</summary>
+    public IReadOnlyList<ReviewRecord> Records => _map.Values.OrderBy(r => r.Key, StringComparer.Ordinal).ToList();
+
     public int CheckedCount => _map.Values.Count(r => r.Checked);
 
     public void Set(string key, bool isChecked, string memo)
