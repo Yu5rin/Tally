@@ -18,3 +18,12 @@ jobs:
         run: dotnet build Tally.sln --configuration Release
       - name: テスト
         run: dotnet test tests/Tally.Tests --configuration Release --no-build
+      - name: 配布用 zip の検査
+        shell: pwsh
+        run: |
+          # リリースと同じ発行・同じ zip の作り方で、中身を検査する（タグを push する前に、足りないものや余計なものに気づく）
+          $out = "dist/Tally-ci"
+          dotnet publish src/Tally.App -c Release -r win-x64 --self-contained false -p:DebugType=none -p:DebugSymbols=false -o $out
+          dotnet publish src/Tally.Cli -c Release -r win-x64 --self-contained false -p:DebugType=none -p:DebugSymbols=false -o "$out/cli"
+          Compress-Archive -Path "$out/*" -DestinationPath "dist/Tally-ci-win-x64.zip"
+          ./.github/scripts/check-zip.ps1 -Zip "dist/Tally-ci-win-x64.zip"
