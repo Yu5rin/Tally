@@ -33,6 +33,12 @@ public sealed class MainForm : Form
     private readonly Button _savePreset = new() { Text = "プリセット保存", AutoSize = true };
     private readonly Button _loadPreset = new() { Text = "プリセット読込", AutoSize = true };
     private readonly Button _clearPreset = new() { Text = "プリセット解除", AutoSize = true, Enabled = false };
+    private readonly ComboBox _viewFilter = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
+    private readonly TextBox _viewSearch = new() { Width = 240, PlaceholderText = "キー・列名・理由で検索（空白区切りで AND）" };
+    private readonly Button _prevDiff = new() { Text = "◀ 前の差異(F7)", AutoSize = true };
+    private readonly Button _nextDiff = new() { Text = "次の差異(F8) ▶", AutoSize = true };
+    private readonly System.Windows.Forms.Timer _searchTimer = new() { Interval = 250 };   // 入力のたびに全件を探し直さない
+    private int[] _view = Array.Empty<int>();   // 画面の行 → 結果（_result.Rows）の添字。絞り込み・検索のあと、表示している行だけ
     private readonly Label _summary = new() { AutoSize = true, Text = "A・Bのファイルを選んでください（ドラッグ＆ドロップ可）" };
     private readonly DataGridView _grid = new()
     {
@@ -103,8 +109,25 @@ public sealed class MainForm : Form
         bar.Controls.Add(_summary);
         _summary.Margin = new Padding(12, 6, 0, 0);
 
+        var filterBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 0, 8, 4) };
+        filterBar.Controls.Add(new Label { Text = "表示", AutoSize = true, Margin = new Padding(0, 6, 4, 0) });
+        filterBar.Controls.Add(_viewFilter);
+        filterBar.Controls.Add(new Label { Text = "検索", AutoSize = true, Margin = new Padding(12, 6, 4, 0) });
+        filterBar.Controls.Add(_viewSearch);
+        filterBar.Controls.Add(_prevDiff);
+        filterBar.Controls.Add(_nextDiff);
+        _viewFilter.Items.AddRange(new object[] { "すべて", "一致以外", "相違", "Aのみ", "Bのみ", "要確認", "未確認（一致以外）" });   // 並びは ResultFilterKind と同じ
+        _viewFilter.SelectedIndex = 0;
+        _viewFilter.SelectedIndexChanged += (_, _) => ApplyView();
+        _viewSearch.TextChanged += (_, _) => { _searchTimer.Stop(); _searchTimer.Start(); };
+        _searchTimer.Tick += (_, _) => { _searchTimer.Stop(); ApplyView(); };
+        _prevDiff.Click += (_, _) => MoveDiff(-1);
+        _nextDiff.Click += (_, _) => MoveDiff(1);
+        FormClosed += (_, _) => _searchTimer.Dispose();
+
         Controls.Add(_grid);
         Controls.Add(_detail);
+        Controls.Add(filterBar);
         Controls.Add(bar);
         Controls.Add(top);
         BuildMenu();
@@ -145,7 +168,7 @@ public sealed class MainForm : Form
         // 履歴に中身を残さない一致の行（件数だけ保存）には、確認済み・メモを付けられない（付けても履歴の画面で見られないため）
         _grid.CellBeginEdit += (_, e) =>
         {
-            if (_result != null && e.RowIndex >= 0 && e.RowIndex < _result.Rows.Count && !HistoryStore.IsStored(_result.Rows[e.RowIndex])) e.Cancel = true;
+            if (_result != null && Src(e.RowIndex) is var src && src >= 0 && !HistoryStore.IsStored(_result.Rows[src])) e.Cancel = true;
         };
         _grid.CurrentCellDirtyStateChanged += (_, _) => { if (_grid.IsCurrentCellDirty) _grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
         _detail.Columns.Add("c", "比較列");
@@ -410,12 +433,11 @@ public sealed class MainForm : Form
             if (IsDisposed) return;
             // 入力途中のメモが、新しい結果の別のキーに書かれないよう、先に編集を取り消し、確認記録との結びつきを外す
             _grid.CancelEdit(); _reviews = null;
+            _view = Array.Empty<int>();   // 新しい結果に変わる間、古い行の対応で新しい結果を引かない
             _result = res;
             _cfg = cfg; _ranA = a; _ranB = b; _ranStampA = stampA;
             SetReviewColumns(false);
-            _grid.RowCount = 0;
-            _grid.RowCount = _result.Rows.Count;
-            _grid.Invalidate();
+            ApplyView();
             _summary.Text = $"比較列 {cfg.Pairs.Count} 列 / 一致 {_result.Count(Verdict.Match)} / 相違 {_result.Count(Verdict.Diff)} / Aのみ {_result.Count(Verdict.AOnly)} / Bのみ {_result.Count(Verdict.BOnly)} / 要確認 {_result.Count(Verdict.NeedsReview)}";
             _export.Enabled = true;
             _merge.Enabled = true;
@@ -449,7 +471,7 @@ public sealed class MainForm : Form
             _history ??= new HistoryStore(path);
             _reviews = new RunReviews(_history, id);
             SetReviewColumns(true);
-            _grid.Invalidate();
+            if (_viewFilter.SelectedIndex == (int)ResultFilterKind.UncheckedNotMatch) ApplyView(); else _grid.Invalidate();   // 「未確認」は確認記録を結びつけてから絞り直す
         }
         catch (Exception ex)
         {
@@ -471,16 +493,49 @@ public sealed class MainForm : Form
     private void OpenMerge()
     {
         if (_ranA == null || _ranB == null || _cfg == null || _result == null) return;
-        var selected = _grid.SelectedRows.Cast<DataGridViewRow>().Select(r => r.Index).Where(i => i >= 0 && i < _result.Rows.Count).ToHashSet();
+        var selected = _grid.SelectedRows.Cast<DataGridViewRow>().Select(r => Src(r.Index)).Where(i => i >= 0).ToHashSet();   // 絞り込み中は、画面の行番号を結果の行番号へ直す
         using var dlg = new MergeForm(_ranA, _ranB, _cfg, _result, selected, () =>
             FileStamp.StaleReason(_ranA.SourcePath, _ranStampA));
         dlg.ShowDialog(this);
     }
 
+    /// <summary>画面の行番号を、結果（_result.Rows）の行番号へ直す。範囲外は -1。</summary>
+    private int Src(int gridRow) => _result != null && gridRow >= 0 && gridRow < _view.Length && _view[gridRow] < _result.Rows.Count ? _view[gridRow] : -1;
+
+    /// <summary>「表示」と「検索」の条件で、一覧に出す行を絞り直す。結果そのものと出力は変えない（Excel 出力は全件）。</summary>
+    private void ApplyView()
+    {
+        _grid.CancelEdit();
+        if (_result == null) { _view = Array.Empty<int>(); _grid.RowCount = 0; return; }
+        var rv = _reviews;
+        _view = ResultFilter.Apply(_result, _cfg, (ResultFilterKind)Math.Max(0, _viewFilter.SelectedIndex), _viewSearch.Text, rv == null ? null : rv.IsChecked);
+        _grid.RowCount = 0; _grid.RowCount = _view.Length; _grid.Invalidate();
+        ShowDetail();
+    }
+
+    /// <summary>前（-1）／次（1）の、一致以外の行へ移る（F7／F8）。端では動かない。</summary>
+    private void MoveDiff(int dir)
+    {
+        if (_result == null || _view.Length == 0) return;
+        var i = ResultFilter.NextDifference(_view, _result, _grid.CurrentRow?.Index ?? -1, dir);
+        if (i < 0) { System.Media.SystemSounds.Beep.Play(); return; }
+        _grid.ClearSelection();
+        _grid.CurrentCell = _grid.Rows[i].Cells[0];
+        _grid.Rows[i].Selected = true;
+        if (!_grid.Rows[i].Displayed) _grid.FirstDisplayedScrollingRowIndex = Math.Max(0, i - 3);
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.F7) { MoveDiff(-1); return true; }
+        if (keyData == Keys.F8) { MoveDiff(1); return true; }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
     private void GridCellValuePushed(object? sender, DataGridViewCellValueEventArgs e)
     {
-        if (_reviews == null || _result == null || e.RowIndex < 0 || e.RowIndex >= _result.Rows.Count) return;
-        var key = _result.Rows[e.RowIndex].Key;
+        if (_reviews == null || _result == null || Src(e.RowIndex) is var src && src < 0) return;
+        var key = _result.Rows[Src(e.RowIndex)].Key;
         try
         {
             if (e.ColumnIndex == 3) _reviews.SetChecked(key, e.Value is true);
@@ -579,8 +634,8 @@ public sealed class MainForm : Form
         _detail.Rows.Clear();
         if (_ranA == null || _ranB == null || _cfg == null || _result == null) return;
         var ta = _ranA; var tb = _ranB;
-        if (_grid.CurrentRow is not { } cur || cur.Index < 0 || cur.Index >= _result.Rows.Count) return;
-        var r = _result.Rows[cur.Index];
+        if (_grid.CurrentRow is not { } cur || Src(cur.Index) < 0) return;
+        var r = _result.Rows[Src(cur.Index)];
         for (var p = 0; p < _cfg.Pairs.Count; p++)
         {
             var pair = _cfg.Pairs[p];
@@ -593,8 +648,8 @@ public sealed class MainForm : Form
 
     private void GridCellValueNeeded(object? sender, DataGridViewCellValueEventArgs e)
     {
-        if (_result == null || _cfg == null || e.RowIndex >= _result.Rows.Count) return;
-        var r = _result.Rows[e.RowIndex];
+        if (_result == null || _cfg == null || Src(e.RowIndex) < 0) return;
+        var r = _result.Rows[Src(e.RowIndex)];
         e.Value = e.ColumnIndex switch
         {
             0 => ResultExporter.VerdictLabel(r.Verdict),
@@ -607,8 +662,8 @@ public sealed class MainForm : Form
 
     private void GridCellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
     {
-        if (_result == null || e.RowIndex < 0 || e.RowIndex >= _result.Rows.Count) return;
-        e.CellStyle!.BackColor = _result.Rows[e.RowIndex].Verdict switch
+        if (_result == null || Src(e.RowIndex) < 0) return;
+        e.CellStyle!.BackColor = _result.Rows[Src(e.RowIndex)].Verdict switch
         {
             Verdict.Diff => Color.FromArgb(0xFF, 0xF2, 0xA8),
             Verdict.AOnly => Color.FromArgb(0xBD, 0xD7, 0xEE),
