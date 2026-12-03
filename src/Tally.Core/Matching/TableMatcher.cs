@@ -9,7 +9,8 @@ public static class TableMatcher
 {
     public const int MaxKeyColumns = 5;
 
-    public static MatchResult Match(Table a, Table b, MatchConfig cfg, CancellationToken ct = default)
+    /// <param name="progress">A の行を処理した割合（0〜100）。おおむね全体の9割までを、A の行ごとの判定の進み具合で知らせ、終わったら 100 を知らせる。</param>
+    public static MatchResult Match(Table a, Table b, MatchConfig cfg, CancellationToken ct = default, IProgress<int>? progress = null)
     {
         Validate(cfg);
         var keysA = BuildKeys(a, cfg.KeyColsA, cfg.KeyStepsA, cfg.KeyNormalize, ct);
@@ -29,9 +30,11 @@ public static class TableMatcher
         var forced = forcedPre;
         foreach (var fj in forced.Values) usedB.Add(fj);
 
+        var step = Math.Max(1, a.Rows.Count / 100);
         for (var i = 0; i < a.Rows.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
+            if (progress != null && i % step == 0) progress.Report((int)(90L * i / Math.Max(1, a.Rows.Count)));
             if (forced.TryGetValue(i, out var forcedB))
             {
                 var fd = ComparePairs(a, b, i, forcedB, cfg.Pairs);
@@ -102,6 +105,7 @@ public static class TableMatcher
                 : new RowResult { Verdict = Verdict.BOnly, Key = DisplayKey(b, cfg.KeyColsB, j), RowB = j });
         }
         if (cfg.FindCandidates) AttachCandidates(a, b, keysA, keysB, result, ct);
+        progress?.Report(100);
         return result;
     }
 

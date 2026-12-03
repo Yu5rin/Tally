@@ -28,6 +28,8 @@ public sealed class MainForm : Form
     private string? _noticeA, _noticeB;                  // 指定のシートが見つからなかったときの注意（読み込み結果の表示に添える）
     private bool _updatingUi;                            // シートや見出し行を、コードから変えているあいだは読み直さない
     private readonly Button _run = new() { Text = "照合を実行", AutoSize = true, Enabled = false };
+    private readonly ProgressBar _progress = new() { Width = 160, Height = 18, Visible = false, Margin = new Padding(8, 8, 0, 0) };
+    private readonly Button _cancelRun = new() { Text = "キャンセル", AutoSize = true, Visible = false };
     private readonly Button _export = new() { Text = "Excelに出力", AutoSize = true, Enabled = false };
     private readonly Button _merge = new() { Text = "マージ出力…", AutoSize = true, Enabled = false };
     private readonly Button _savePreset = new() { Text = "プリセット保存", AutoSize = true };
@@ -54,6 +56,8 @@ public sealed class MainForm : Form
     private Table? _a, _b;
     /// <summary>結果を出したときの表。ファイルを読み直しても、結果・詳細・出力・マージは、結果と同じ表を使う。</summary>
     private Table? _ranA, _ranB;
+    private string? _ranHashA;        // 照合したときの A のファイルの中身（更新日時・大きさが同じままの書き換えも見分ける）
+    private string? _hashA, _hashB;   // 読み込んだときのファイルの中身（同じ更新日時・大きさのまま書き換えられたら、照合の前に読み直す）
     private FileStamp? _ranStampA;   // 照合したときの A のファイルの更新日時と大きさ（マージ前の変更確認用）
     // 読み込み済みのファイルの記録（パス・見出し行・更新日時）。同じなら読み直さない
     private (string Path, int HeaderRow, string? Sheet, FileStamp? Stamp)? _loadedA, _loadedB;
@@ -102,6 +106,8 @@ public sealed class MainForm : Form
 
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 0, 8, 4) };
         bar.Controls.Add(_run);
+        bar.Controls.Add(_progress);
+        bar.Controls.Add(_cancelRun);
         bar.Controls.Add(_export);
         bar.Controls.Add(_merge);
         bar.Controls.Add(_savePreset);
@@ -149,6 +155,7 @@ public sealed class MainForm : Form
         foreach (var n in new[] { _headerRowA, _headerRowB }) n.ValueChanged += (_, _) => { if (!_updatingUi) TryLoad(); };
         foreach (var c in new[] { _sheetA, _sheetB }) c.SelectedIndexChanged += (_, _) => { if (!_updatingUi) TryLoad(); };
         _run.Click += async (_, _) => await RunAsync();
+        _cancelRun.Click += (_, _) => { _cts?.Cancel(); _cancelRun.Enabled = false; _summary.Text = "キャンセルしています…"; };
         _export.Click += (_, _) => Export();
         _merge.Click += (_, _) => OpenMerge();
         _preview.Click += (_, _) => ShowPreview();
@@ -251,9 +258,10 @@ public sealed class MainForm : Form
         try
         {
             var previousKeyB = _keyB.SelectedItem as string;
-            var changedA = LoadSide(_pathA.Text, rowA, sheetA, _keyA, ref _a, ref _loadedA, out var stampA);
-            if (changedA) _stampA = stampA;
-            var changedB = LoadSide(_pathB.Text, rowB, sheetB, _keyB, ref _b, ref _loadedB, out _);
+            var changedA = LoadSide(_pathA.Text, rowA, sheetA, _keyA, ref _a, ref _loadedA, out var stampA, out var hashA);
+            if (changedA) { _stampA = stampA; _hashA = hashA; }
+            var changedB = LoadSide(_pathB.Text, rowB, sheetB, _keyB, ref _b, ref _loadedB, out _, out var hashB);
+            if (changedB) _hashB = hashB;
             if (!changedA && !changedB) return;   // 何も変わっていなければ、選んだキーも結果も、そのままにする
             _run.Enabled = false; _export.Enabled = false; _merge.Enabled = false;
             if (_a != null && _b != null)
@@ -282,10 +290,10 @@ public sealed class MainForm : Form
     }
 
     /// <summary>片側のファイルを読み込む。パス・見出し行・シート・更新日時が前回と同じなら読み直さない。読み込めなかったときは、前の表を残さない。戻り値は、状態が変わったか。</summary>
-    private static bool LoadSide(string text, int headerRow, string? sheet, ComboBox key, ref Table? table, ref (string Path, int HeaderRow, string? Sheet, FileStamp? Stamp)? loaded, out FileStamp? stamp)
+    private static bool LoadSide(string text, int headerRow, string? sheet, ComboBox key, ref Table? table, ref (string Path, int HeaderRow, string? Sheet, FileStamp? Stamp)? loaded, out FileStamp? stamp, out string? hash)
     {
         var path = FormKit.Clean(text);
-        stamp = null;
+        stamp = null; hash = null;
         if (path.Length == 0 || !File.Exists(path))
         {
             var had = table != null;
@@ -295,6 +303,7 @@ public sealed class MainForm : Form
         stamp = FileStamp.Of(path);
         var sig = (Path.GetFullPath(path), headerRow, sheet, stamp);
         if (table != null && loaded == sig) return false;
+        hash = FileStamp.ContentHash(path);   // 読み込む前に取る（読み込み中に書き換えられても、記録は古い中身のままなので、次の照合の前に気づける）
         var previousKey = key.SelectedItem as string;
         table = null; loaded = null;   // 読み込みに失敗したときに、前の表が残らないようにする
         table = TableLoader.Load(path, new LoadOptions { HeaderRow = headerRow, SheetName = sheet });
@@ -424,11 +433,14 @@ public sealed class MainForm : Form
 
     private async Task RunAsync()
     {
+        // 更新日時も大きさも同じまま中身だけ書き換えられたファイルは、日時では変わりが分からない。中身が変わっていれば、読み込み済みの記録を捨てて読み直す
+        if (_a != null && _hashA != null && FileStamp.ContentHash(FormKit.Clean(_pathA.Text)) != _hashA) _loadedA = null;
+        if (_b != null && _hashB != null && FileStamp.ContentHash(FormKit.Clean(_pathB.Text)) != _hashB) _loadedB = null;
         TryLoad();   // 照合の前に、ファイルが変わっていれば読み直す（A を直したあとの「もう一度照合」で古い内容を使わない）
         if (_a == null || _b == null) return;
         _cts?.Cancel();
-        _cts = new CancellationTokenSource();
-        var a = _a; var b = _b; var stampA = _stampA;
+        var mine = _cts = new CancellationTokenSource();   // この回の取り消し用。前の回の後始末が、この回の表示を壊さないよう、この回かどうかを見分けに使う
+        var a = _a; var b = _b; var stampA = _stampA; var hashA = _hashA;
         MatchConfig cfg;
         try { cfg = BuildConfig(a, b); }
         catch (Exception ex) { _summary.Text = "設定エラー: " + ex.Message; return; }
@@ -440,16 +452,27 @@ public sealed class MainForm : Form
         }
         _run.Enabled = false;
         _summary.Text = "照合中...";
+        // 進み具合の表示とキャンセル。最初の報告が来るまでは、動いていることだけを示す
+        _progress.Style = ProgressBarStyle.Marquee; _progress.Value = 0; _progress.Visible = true;
+        _cancelRun.Enabled = true; _cancelRun.Visible = true;
+        var shown = false;
+        var progress = new Progress<int>(pct =>
+        {
+            if (IsDisposed) return;
+            if (!shown) { _progress.Style = ProgressBarStyle.Continuous; shown = true; }
+            _progress.Value = Math.Clamp(pct, 0, 100);
+        });
         try
         {
-            var ct = _cts.Token;
-            var res = await Task.Run(() => TableMatcher.Match(a, b, cfg, ct), ct);
-            if (IsDisposed) return;
+            var ct = mine.Token;
+            var res = await Task.Run(() => TableMatcher.Match(a, b, cfg, ct, progress), ct);
+            if (IsDisposed || !ReferenceEquals(_cts, mine)) return;   // 待っている間に別の回が始まっていたら、この回の結果は使わない
+            _progress.Visible = false; _cancelRun.Visible = false;   // 照合は終わった。履歴の保存は、取り消しの対象にしない
             // 入力途中のメモが、新しい結果の別のキーに書かれないよう、先に編集を取り消し、確認記録との結びつきを外す
             _grid.CancelEdit(); _reviews = null;
             _view = Array.Empty<int>();   // 新しい結果に変わる間、古い行の対応で新しい結果を引かない
             _result = res;
-            _cfg = cfg; _ranA = a; _ranB = b; _ranStampA = stampA;
+            _cfg = cfg; _ranA = a; _ranB = b; _ranStampA = stampA; _ranHashA = hashA;
             SetReviewColumns(false);
             ApplyView();
             _summary.Text = $"比較列 {cfg.Pairs.Count} 列 / 一致 {_result.Count(Verdict.Match)} / 相違 {_result.Count(Verdict.Diff)} / Aのみ {_result.Count(Verdict.AOnly)} / Bのみ {_result.Count(Verdict.BOnly)} / 要確認 {_result.Count(Verdict.NeedsReview)}";
@@ -457,11 +480,19 @@ public sealed class MainForm : Form
             _merge.Enabled = true;
             await SaveHistoryAsync(a, b, cfg, _result);
         }
+        catch (OperationCanceledException)
+        {
+            if (!IsDisposed && ReferenceEquals(_cts, mine)) _summary.Text = "照合をキャンセルしました。前の結果（あれば）はそのまま残っています。";
+        }
         catch (Exception ex)
         {
-            _summary.Text = "照合に失敗: " + ex.Message;
+            if (ReferenceEquals(_cts, mine)) _summary.Text = "照合に失敗: " + ex.Message;
         }
-        finally { _run.Enabled = true; }
+        finally
+        {
+            // 別の回が始まっていれば、その回の進み具合・キャンセルの表示を触らない
+            if (!IsDisposed && ReferenceEquals(_cts, mine)) { _run.Enabled = true; _progress.Visible = false; _cancelRun.Visible = false; }
+        }
     }
 
     private void SetReviewColumns(bool editable)
@@ -509,7 +540,7 @@ public sealed class MainForm : Form
         if (_ranA == null || _ranB == null || _cfg == null || _result == null) return;
         var selected = _grid.SelectedRows.Cast<DataGridViewRow>().Select(r => Src(r.Index)).Where(i => i >= 0).ToHashSet();   // 絞り込み中は、画面の行番号を結果の行番号へ直す
         using var dlg = new MergeForm(_ranA, _ranB, _cfg, _result, selected, () =>
-            FileStamp.StaleReason(_ranA.SourcePath, _ranStampA));
+            FileStamp.StaleReason(_ranA.SourcePath, _ranStampA, _ranHashA));
         dlg.ShowDialog(this);
     }
 
