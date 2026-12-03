@@ -52,28 +52,44 @@ internal static class FormKit
 
     /// <summary>前回閉じたときの位置と大きさで開き、閉じるときに覚える。外したモニターに隠れる位置や、画面からはみ出す大きさでは開かない。
     /// 最大化・最小化で閉じたときは、元の大きさ（RestoreBounds）を覚える。キーは画面ごとに変える。</summary>
+    private static readonly Dictionary<string, int> OpenCount = new();
+
     public static void RememberPlacement(Form f, string key)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "window-state.json");
+        // 同じ種類の画面がすでに開いているときは、重ならないよう少しずらして開き、その位置は覚えない（覚えるのは最初の1つだけ）
+        OpenCount.TryGetValue(key, out var already);
+        OpenCount[key] = already + 1;
+        f.FormClosed += (_, _) => { OpenCount[key] = Math.Max(0, (OpenCount.TryGetValue(key, out var n) ? n : 1) - 1); };
+        Rectangle? openedNormal = null;   // 最大化で開いたときの、元に戻したときの枠
         // 開く前（コンストラクターの中）で位置を決める。Load まで待つと、既定の位置で一度出てから動く
         try
         {
             if (WindowPlacements.Load(path).Items.TryGetValue(key, out var p))
             {
                 var areas = Screen.AllScreens.Select(s => s.WorkingArea).ToList();
-                if (WindowPlacements.Fit(p, areas, f.MinimumSize.IsEmpty ? new Size(400, 300) : f.MinimumSize) is { } r)
+                var min = f.MinimumSize.IsEmpty ? new Size(400, 300) : f.MinimumSize;
+                if (WindowPlacements.Fit(p, areas, min) is { } r)
                 {
+                    if (already > 0)
+                    {
+                        var off = Math.Min(already, 10) * 32;
+                        r = WindowPlacements.Fit(p with { X = r.X + off, Y = r.Y + off, Width = r.Width, Height = r.Height, Maximized = false }, areas, min) ?? r;
+                    }
                     f.StartPosition = FormStartPosition.Manual; f.Bounds = r;
-                    if (p.Maximized) f.WindowState = FormWindowState.Maximized;
+                    if (p.Maximized && already == 0) { openedNormal = r; f.WindowState = FormWindowState.Maximized; }
                 }
             }
         }
         catch { /* 位置を戻せなくても、既定の位置で開く */ }
         f.FormClosing += (_, _) =>
         {
+            if (already > 0) return;
             try
             {
                 var b = f.WindowState == FormWindowState.Normal ? f.Bounds : f.RestoreBounds;
+                // 最大化で開いたまま一度も戻さずに閉じると、RestoreBounds が最大化の枠を返すことがある。そのときは開いたときの枠を覚える
+                if (f.WindowState != FormWindowState.Normal && b == f.Bounds && openedNormal is { } o) b = o;
                 WindowPlacements.Remember(path, key, new WindowPlacement(b.X, b.Y, b.Width, b.Height, f.WindowState == FormWindowState.Maximized));
             }
             catch { }
