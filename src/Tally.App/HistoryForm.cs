@@ -159,7 +159,10 @@ public sealed class HistoryForm : Form
             _allRows = rows; _loadedRun = run.Id;
             _reviews = new RunReviews(store, run.Id);
             ApplyFilter();
-            _summary.Text = $"{run.At:yyyy/MM/dd HH:mm} {run.Preset}: {run.FileA} ↔ {run.FileB}（確認済み {_reviews.CheckedCount} 件）";
+            var storedMatch = rows.Count(r => r.Verdict == Verdict.Match);
+            var countOnly = Math.Max(0, run.Match - storedMatch);   // 件数だけ保存した一致の行（以前の版で保存した履歴は、一致の行も残っている）
+            _summary.Text = $"{run.At:yyyy/MM/dd HH:mm} {run.Preset}: {run.FileA} ↔ {run.FileB}（確認済み {_reviews.CheckedCount} 件）"
+                + (countOnly > 0 ? $"　一致 {countOnly} 件は件数のみ保存" : "");
         }
         catch (Exception ex)
         {

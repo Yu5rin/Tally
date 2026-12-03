@@ -65,6 +65,12 @@ public sealed class HistoryStore : IDisposable
 
     // ---- 履歴 ----
 
+    /// <summary>
+    /// 履歴に行ごとの内容を保存するか。一致した行（理由なし）は件数だけ保存し、中身は残さない（10万行で履歴が100MB を超えるため）。
+    /// 一致でも、手動対応・既知の差異のように理由のある行は、あとで見直すので保存する（あいまい一致で確定した行は要確認なので、これとは別に保存される）。前方・後方・部分一致で値が同じだった一致の行は理由が付かないため、対応の中身も保存しない。
+    /// </summary>
+    public static bool IsStored(RowResult r) => r.Verdict != Verdict.Match || r.Reason.Length > 0;
+
     public long SaveRun(string preset, DateTime at, Table a, Table b, MatchConfig cfg, MatchResult result)
     {
         using var tx = _db.BeginTransaction();
@@ -90,6 +96,7 @@ public sealed class HistoryStore : IDisposable
         for (var i = 0; i < result.Rows.Count; i++)
         {
             var rr = result.Rows[i];
+            if (!IsStored(rr)) continue;   // 番号（idx）は結果の中の元の位置のまま。欠番は読み出しに影響しない
             using var cmd = _db.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = "INSERT INTO rows(run_id,idx,key,verdict,reason,detail) VALUES($r,$i,$k,$v,$why,$d)";

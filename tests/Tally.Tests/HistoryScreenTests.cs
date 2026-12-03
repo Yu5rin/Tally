@@ -75,7 +75,8 @@ public sealed class HistoryScreenTests : IDisposable
         using var r = new HistoryStore(P("h.db"));
         var (a, b, cfg, res) = Sample(200);
         var id = w.SaveRun("月次", DateTime.Now, a, b, cfg, res);
-        Assert.Equal(200, r.LoadRows(id).Count);
+        Assert.Equal(res.Rows.Count(HistoryStore.IsStored), r.LoadRows(id).Count);   // 理由のない一致は件数だけ保存する
+        Assert.NotEmpty(r.LoadRows(id));
         new RunReviews(r, id).SetChecked("K2", true);
         Assert.True(new RunReviews(w, id).IsChecked("K2"));
     }
