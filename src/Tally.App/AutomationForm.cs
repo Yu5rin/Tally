@@ -155,7 +155,7 @@ public sealed class AutomationForm : Form
         {
             var res = await Task.Run(() =>
             {
-                try { return new JobCycleResult(cfg, FolderJobRunner.ProcessOnce(cfg, presets, reg.LogPath), null); }
+                try { return new JobCycleResult(cfg, FolderJobRunner.ProcessOnce(cfg, presets, reg.LogPath, bypassBackoff: true), null); }
                 catch (JobBusyException) { return new JobCycleResult(cfg, Array.Empty<FolderJobEntry>(), null, Busy: true); }
                 catch (Exception ex) { return new JobCycleResult(cfg, Array.Empty<FolderJobEntry>(), ex.Message); }
             });
