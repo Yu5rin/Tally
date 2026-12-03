@@ -23,7 +23,9 @@ public sealed class MainForm : Form
     private readonly NumericUpDown _headerRowB = new() { Minimum = 1, Maximum = 1000, Value = 1, Width = 60 };
     private readonly ComboBox _sheetA = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, Enabled = false };
     private readonly ComboBox _sheetB = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, Enabled = false };
-    private string _sheetsForA = "", _sheetsForB = "";   // シート一覧を作ったときのファイル（同じファイルなら作り直さない）
+    private string _sheetsForA = "", _sheetsForB = "";   // シート一覧を作ったときのファイル（パス・大きさ・更新日時。同じなら作り直さない）
+    private string? _wantedSheetA, _wantedSheetB;        // プリセットで指定されたが、ファイルがまだ無い（またはシートを読めない）ため選べていないシート
+    private string? _noticeA, _noticeB;                  // 指定のシートが見つからなかったときの注意（読み込み結果の表示に添える）
     private bool _updatingUi;                            // シートや見出し行を、コードから変えているあいだは読み直さない
     private readonly Button _run = new() { Text = "照合を実行", AutoSize = true, Enabled = false };
     private readonly Button _export = new() { Text = "Excelに出力", AutoSize = true, Enabled = false };
@@ -174,16 +176,23 @@ public sealed class MainForm : Form
         return p;
     }
 
-    /// <summary>ファイルが変わっていたら、そのシート一覧を作り直す。直前に選んでいたシートが、新しいファイルにもあれば保つ（無ければ先頭）。シートを持たない形式（CSV など）は選べなくする。</summary>
-    private void RefreshSheets(string text, ComboBox box, ref string forPath)
+    /// <summary>
+    /// ファイルが変わっていたら（パス・大きさ・更新日時）、そのシート一覧を作り直す。直前に選んでいたシートが新しいファイルにもあれば保つ（無ければ先頭）。
+    /// シートを持たない形式（CSV など）は選べなくする。読めなかったときは記憶せず、次の読み込みでもう一度試す。
+    /// プリセットで指定されたシートがまだ選べていなければ（ファイルを選ぶ前にプリセットを読んだ）、ここで選ぶ。
+    /// </summary>
+    private void RefreshSheets(string text, ComboBox box, ref string forFile, ref string? wanted, ref string? notice)
     {
         var path = FormKit.Clean(text);
-        if (path == forPath) return;
-        forPath = path;
-        IReadOnlyList<string> names;
+        var key = path.Length > 0 && File.Exists(path) ? path + "|" + FileStamp.Of(path) : path;
+        if (key == forFile) return;
+        IReadOnlyList<string> names; var readable = true;
         try { names = path.Length > 0 && File.Exists(path) ? SheetChoice.NamesOf(path) : Array.Empty<string>(); }
-        catch { names = Array.Empty<string>(); }   // コピー途中などで読めないときは、読み込み側のエラーで知らせる
-        var (selected, _) = SheetChoice.Pick(names, null, box.SelectedItem as string);
+        catch { names = Array.Empty<string>(); readable = false; }   // コピー途中などで読めないときは、読み込み側のエラーで知らせる
+        forFile = readable ? key : "";
+        notice = null;
+        var (selected, missing) = SheetChoice.Pick(names, wanted, box.SelectedItem as string);
+        if (names.Count > 0) { wanted = null; if (missing != null) notice = $"プリセットのシート「{missing}」が見つからないため、別のシートで読み込んでいます"; }
         _updatingUi = true;
         try
         {
@@ -196,10 +205,13 @@ public sealed class MainForm : Form
     }
 
     /// <summary>プリセットで指定されたシートを選ぶ。一覧に無いときはそのシート名を返す（黙って別のシートで照合しないよう、呼び出し側で知らせる）。</summary>
-    private string? ApplySheet(ComboBox box, string? wanted)
+    private string? ApplySheet(ComboBox box, string? wanted, ref string? pending)
     {
         var names = box.Items.Cast<string>().ToList();
-        var (selected, missing) = SheetChoice.Pick(names, wanted, box.SelectedItem as string);
+        if (names.Count == 0) { pending = string.IsNullOrEmpty(wanted) ? null : wanted; return null; }   // ファイルを選んだときに選ぶ
+        pending = null;
+        // プリセットにシートの指定が無い（先頭）ときは、いま選んでいるシートに関わらず先頭に戻す
+        var (selected, missing) = SheetChoice.Pick(names, string.IsNullOrEmpty(wanted) ? names[0] : wanted, box.SelectedItem as string);
         _updatingUi = true;
         try { if (selected != null) box.SelectedItem = selected; }
         finally { _updatingUi = false; }
@@ -208,8 +220,8 @@ public sealed class MainForm : Form
 
     private void TryLoad()
     {
-        RefreshSheets(_pathA.Text, _sheetA, ref _sheetsForA);
-        RefreshSheets(_pathB.Text, _sheetB, ref _sheetsForB);
+        RefreshSheets(_pathA.Text, _sheetA, ref _sheetsForA, ref _wantedSheetA, ref _noticeA);
+        RefreshSheets(_pathB.Text, _sheetB, ref _sheetsForB, ref _wantedSheetB, ref _noticeB);
         var rowA = (int)_headerRowA.Value; var rowB = (int)_headerRowB.Value;
         var sheetA = _sheetA.SelectedItem as string; var sheetB = _sheetB.SelectedItem as string;
         try
@@ -229,7 +241,8 @@ public sealed class MainForm : Form
                     if (i >= 0) _keyB.SelectedIndex = i;
                 }
                 _run.Enabled = true;
-                _summary.Text = $"A: {_a.Rows.Count}行 / B: {_b.Rows.Count}行を読み込みました";
+                _summary.Text = $"A: {_a.Rows.Count}行 / B: {_b.Rows.Count}行を読み込みました"
+                    + string.Concat(new[] { _noticeA, _noticeB }.Where(n => n != null).Select(n => "　注意: " + n));
                 var suggested = _presets.Suggest(_a, _b);
                 if (suggested != null)
                 {
@@ -486,8 +499,8 @@ public sealed class MainForm : Form
             using var dlg = new SaveFileDialog { Filter = "Tallyプリセット|*.json", InitialDirectory = _presets.Directory, FileName = "新しいプリセット" };
             if (dlg.ShowDialog() != DialogResult.OK) return;
             var name = Path.GetFileNameWithoutExtension(dlg.FileName);
-            var optA = new LoadOptions { HeaderRow = (int)_headerRowA.Value, SheetName = _sheetA.SelectedItem as string };
-            var optB = new LoadOptions { HeaderRow = (int)_headerRowB.Value, SheetName = _sheetB.SelectedItem as string };
+            var optA = new LoadOptions { HeaderRow = (int)_headerRowA.Value, SheetName = SheetChoice.ForPreset(_sheetA.Items.Cast<string>().ToList(), _sheetA.SelectedItem as string) };
+            var optB = new LoadOptions { HeaderRow = (int)_headerRowB.Value, SheetName = SheetChoice.ForPreset(_sheetB.Items.Cast<string>().ToList(), _sheetB.SelectedItem as string) };
             var preset = Preset.FromConfig(name, _a, _b, cfg, optA, optB);
             _presets.Save(preset); _presetName = name;
             if (!string.Equals(Path.GetDirectoryName(dlg.FileName), _presets.Directory, StringComparison.OrdinalIgnoreCase))
@@ -511,9 +524,12 @@ public sealed class MainForm : Form
             _updatingUi = true;
             try { _headerRowA.Value = Math.Clamp(p.HeaderRowA, 1, 1000); _headerRowB.Value = Math.Clamp(p.HeaderRowB, 1, 1000); }
             finally { _updatingUi = false; }
-            RefreshSheets(_pathA.Text, _sheetA, ref _sheetsForA);
-            RefreshSheets(_pathB.Text, _sheetB, ref _sheetsForB);
-            var missing = new[] { ApplySheet(_sheetA, p.SheetA), ApplySheet(_sheetB, p.SheetB) }.Where(m => m != null).ToList();
+            RefreshSheets(_pathA.Text, _sheetA, ref _sheetsForA, ref _wantedSheetA, ref _noticeA);
+            RefreshSheets(_pathB.Text, _sheetB, ref _sheetsForB, ref _wantedSheetB, ref _noticeB);
+            // ファイルをまだ選んでいないときは、選んだときにこのシートを選ぶ（黙って先頭のシートに戻さない）
+            var missing = new[] { ApplySheet(_sheetA, p.SheetA, ref _wantedSheetA), ApplySheet(_sheetB, p.SheetB, ref _wantedSheetB) }.Where(m => m != null).ToList();
+            _noticeA = missing.Contains(p.SheetA) ? $"プリセットのシート「{p.SheetA}」が見つからないため、別のシートで読み込んでいます" : null;
+            _noticeB = missing.Contains(p.SheetB) && p.SheetB != p.SheetA ? $"プリセットのシート「{p.SheetB}」が見つからないため、別のシートで読み込んでいます" : null;
             TryLoad();
             _presetPairs = p.Pairs; _presetName = p.Name; _clearPreset.Enabled = true;
             _mode.SelectedIndex = Math.Max(0, _mode.Items.Cast<ModeItem>().ToList().FindIndex(m => m.Mode == p.KeyMode));

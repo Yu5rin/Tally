@@ -18,6 +18,13 @@ public static class SheetChoice
         return (names.Contains(previous ?? "") ? previous : names[0], null);
     }
 
+    /// <summary>
+    /// プリセットに保存するシート名。先頭のシートを選んでいるときは null（＝いつも先頭）にして、月ごとにシート名が変わるファイルでも、
+    /// CLI・フォルダ監視のジョブがシートが無くて失敗しないようにする。先頭以外を選んだときだけ、名前で固定する。
+    /// </summary>
+    public static string? ForPreset(IReadOnlyList<string> names, string? selected) =>
+        string.IsNullOrEmpty(selected) || names.Count == 0 || names[0] == selected ? null : selected;
+
     /// <summary>ファイルのシート名の一覧。シートを持たない形式（CSV・TSV・テキスト）や、読めないファイルは空。</summary>
     public static IReadOnlyList<string> NamesOf(string path)
     {

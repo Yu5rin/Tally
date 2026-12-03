@@ -36,4 +36,13 @@ public sealed class SheetChoiceTests
         File.WriteAllText(csv, "a,b\n1,2\n");
         Assert.Empty(SheetChoice.NamesOf(csv));
     }
+
+    [Fact]
+    public void プリセットには_先頭以外を選んだときだけシート名を保存する()
+    {
+        Assert.Null(SheetChoice.ForPreset(Names, "計画"));    // 先頭＝いつも先頭（シート名が毎月変わるジョブでも失敗しない）
+        Assert.Equal("実績", SheetChoice.ForPreset(Names, "実績"));
+        Assert.Null(SheetChoice.ForPreset(Names, null));
+        Assert.Null(SheetChoice.ForPreset(Array.Empty<string>(), "計画"));
+    }
 }
