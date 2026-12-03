@@ -26,6 +26,12 @@ public sealed class AutomationForm : Form
 
     private List<JobEntry> _jobs = new();
     private Dictionary<string, bool> _scheduled = new();
+    private Dictionary<string, string> _scheduleText = new();
+    private Dictionary<string, FolderJobRunner.PairPreview> _previews = new();
+    private Dictionary<string, RunLogEntry> _last = new();
+    private bool _previewsLoaded;
+    private readonly Label _trayState = new() { AutoSize = true };
+    private readonly System.Windows.Forms.Timer _trayTimer = new() { Interval = 5000 };
     private bool _busy, _loadingAuto;
     private int _seq;
 
@@ -34,7 +40,7 @@ public sealed class AutomationForm : Form
         Text = "Tally - 自動実行（フォルダ監視）";
         Width = 1100; Height = 640;
         FormKit.SetIcon(this);
-        foreach (var h in new[] { "有効", "ジョブ名", "監視フォルダ", "プリセット", "通知", "スケジュール" }) _grid.Columns.Add(h, h);
+        foreach (var h in new[] { "有効", "ジョブ名", "監視フォルダ", "プリセット", "通知", "スケジュール", "待ち", "最終実行", "最終結果" }) _grid.Columns.Add(h, h);
         _grid.CellValueNeeded += (_, e) =>
         {
             if (e.RowIndex < 0 || e.RowIndex >= _jobs.Count) return;
@@ -43,7 +49,10 @@ public sealed class AutomationForm : Form
             {
                 0 => c.Enabled ? "○" : "×", 1 => c.Name, 2 => c.WatchFolder, 3 => c.PresetName,
                 4 => c.Notify switch { NotifyMode.Always => "毎回", NotifyMode.OnlyIssues => "差異時のみ", _ => "なし" },
-                _ => _scheduled.TryGetValue(c.Name, out var s) ? (s ? "登録済み" : "未登録") : "確認中…",
+                5 => _scheduled.TryGetValue(c.Name, out var s) ? (s ? (_scheduleText.TryGetValue(c.Name, out var tx) && tx.Length > 0 ? tx : "登録済み") : "未登録") : "確認中…",
+                6 => PendingText(c.Name),
+                7 => _last.TryGetValue(c.Name, out var l) ? l.At.ToString("MM/dd HH:mm") : "—",
+                _ => _last.TryGetValue(c.Name, out var l2) ? l2.Status : "—",
             };
         };
         _grid.SelectionChanged += (_, _) => UpdateButtons();
@@ -59,7 +68,7 @@ public sealed class AutomationForm : Form
                    "スケジュール登録は、決めた時刻に tally-cli でジョブを1回実行します（現在のユーザーで、ログオン中に動きます。管理者権限は不要）。" +
                    "どちらも、同じジョブを同時には処理しません。",
         };
-        bottom.Controls.AddRange(new Control[] { _auto, _tray, note, _info });
+        bottom.Controls.AddRange(new Control[] { _trayState, _auto, _tray, note, _info });
         Controls.Add(_grid); Controls.Add(bottom); Controls.Add(bar);
 
         _add.Click += (_, _) => Add();
@@ -72,7 +81,30 @@ public sealed class AutomationForm : Form
         _log.Click += (_, _) => new LogForm(AppPaths.Registry().LogPath).Show(this);
         _tray.Click += (_, _) => StartTray();
         _auto.CheckedChanged += (_, _) => ToggleAutoStart();
-        Shown += async (_, _) => { LoadAutoState(); await ReloadAsync(); };
+        Shown += async (_, _) => { LoadAutoState(); UpdateTrayState(); _trayTimer.Start(); await ReloadAsync(); };
+        _trayTimer.Tick += (_, _) => UpdateTrayState();
+        FormClosed += (_, _) => _trayTimer.Dispose();
+    }
+
+    /// <summary>「待ち」列: 次の確認で処理される組と、エラーで待っている組。</summary>
+    private string PendingText(string name)
+    {
+        if (!_previews.TryGetValue(name, out var p)) return _previewsLoaded ? "読めません" : "確認中…";   // 権限がない・共有が切れているときなど
+        if (p.FolderMissing) return "フォルダ無し";
+        var parts = new List<string>();
+        if (p.Ready > 0) parts.Add($"{p.Ready}組");
+        if (p.Waiting > 0) parts.Add($"再試行待ち{p.Waiting}組" + (p.NextTry is { } n ? $"（{n:HH:mm}以降）" : ""));
+        return parts.Count > 0 ? string.Join("、", parts) : "なし";
+    }
+
+    /// <summary>常駐（タスクトレイ）が動いているか。常駐が持つ名前付きミューテックスがあるかで調べる。</summary>
+    private void UpdateTrayState()
+    {
+        bool running;
+        try { running = Mutex.TryOpenExisting(TrayCoordination.MutexName, out var m); m?.Dispose(); }
+        catch { return; }
+        _trayState.Text = running ? "常駐: 動作中（30秒ごとに監視しています）" : "常駐: 動いていません（「常駐を今すぐ開始」か、自動起動の設定で始めます）";
+        _trayState.ForeColor = running ? SystemColors.ControlText : SystemColors.GrayText;
     }
 
     private JobEntry? Current => _grid.CurrentRow is { } r && r.Index >= 0 && r.Index < _jobs.Count ? _jobs[r.Index] : null;
@@ -83,25 +115,33 @@ public sealed class AutomationForm : Form
         foreach (var b in new[] { _edit, _delete, _toggle, _runNow, _reg, _unreg }) b.Enabled = has;
     }
 
-    private async Task ReloadAsync()
+    /// <param name="keepInfo">操作の結果の文を、読み直しで消さない（実行・登録・解除のあと）。</param>
+    private async Task ReloadAsync(bool keepInfo = false)
     {
         var seq = ++_seq;
         var (jobs, errors) = AppPaths.Registry().List();
         _jobs = jobs.OrderBy(j => j.Config.Name, StringComparer.CurrentCulture).ToList();
-        _scheduled = new();
+        _scheduled = new(); _scheduleText = new(); _previews = new(); _previewsLoaded = false;
         _grid.RowCount = 0; _grid.RowCount = _jobs.Count; _grid.Invalidate();
-        _info.Text = errors.Count > 0 ? "読めないジョブ設定があります: " + string.Join(" / ", errors) : (_jobs.Count == 0 ? "ジョブがありません。「追加」で作ります。" : "");
+        if (!keepInfo || errors.Count > 0) _info.Text = errors.Count > 0 ? "読めないジョブ設定があります: " + string.Join(" / ", errors) : (_jobs.Count == 0 ? "ジョブがありません。「追加」で作ります。" : "");
         UpdateButtons();
-        var names = _jobs.Select(j => j.Config.Name).ToList();
-        // schtasks の呼び出しは時間がかかるので、画面を止めないよう別スレッドで確認する
+        var cfgs = _jobs.Select(j => j.Config).ToList();
+        var logPath = AppPaths.Registry().LogPath;
+        // schtasks の呼び出しや監視フォルダの確認は時間がかかる（共有フォルダは特に）ので、画面を止めないよう別スレッドで行う
         var state = await Task.Run(() =>
         {
-            var d = new Dictionary<string, bool>();
-            foreach (var n in names) { try { d[n] = TaskSchedulerClient.Query(n) != null; } catch { d[n] = false; } }
-            return d;
+            var reg = new Dictionary<string, bool>(); var text = new Dictionary<string, string>(); var pv = new Dictionary<string, FolderJobRunner.PairPreview>();
+            foreach (var c in cfgs)
+            {
+                try { var d = TaskSchedulerClient.QueryDescription(c.Name); reg[c.Name] = d != null; if (d != null) text[c.Name] = d; } catch { reg[c.Name] = false; }
+                try { pv[c.Name] = FolderJobRunner.Preview(c, logPath); } catch { }
+            }
+            Dictionary<string, RunLogEntry> last;
+            try { last = RunLog.LastByJob(logPath); } catch { last = new(); }
+            return (reg, text, pv, last);
         });
         if (IsDisposed || seq != _seq) return;
-        _scheduled = state; _grid.Invalidate();
+        _scheduled = state.reg; _scheduleText = state.text; _previews = state.pv; _last = state.last; _previewsLoaded = true; _grid.Invalidate();
     }
 
     private void Add() { using var f = new JobEditForm(null); if (f.ShowDialog(this) == DialogResult.OK) _ = ReloadAsync(); }
@@ -165,7 +205,7 @@ public sealed class AutomationForm : Form
                 : res.Entries.Count == 0 ? "そろった A・B の組がありませんでした。"
                 : (JobCycle.Decide(res with { Job = new FolderJobConfig { Name = cfg.Name, Notify = NotifyMode.Always, WarnAtCount = cfg.WarnAtCount } })?.Text ?? "");
         }
-        finally { _busy = false; if (!IsDisposed) UpdateButtons(); }
+        finally { _busy = false; if (!IsDisposed) { UpdateButtons(); _ = ReloadAsync(keepInfo: true); } }   // 最終実行・待ちの表示を更新する（結果の文は残す）
     }
 
     private async Task RegisterAsync()
@@ -189,7 +229,7 @@ public sealed class AutomationForm : Form
             else _info.Text = $"「{name}」を {dlg.Time} に登録しました。";
         }
         catch (Exception ex) { if (!IsDisposed) FormKit.Warn(this, ex.Message, "スケジュール登録"); }
-        finally { _busy = false; if (!IsDisposed) { UpdateButtons(); await ReloadAsync(); } }
+        finally { _busy = false; if (!IsDisposed) { UpdateButtons(); await ReloadAsync(keepInfo: true); } }
     }
 
     private async Task UnregisterAsync()
@@ -206,7 +246,7 @@ public sealed class AutomationForm : Form
             else _info.Text = $"「{name}」の登録を解除しました。";
         }
         catch (Exception ex) { if (!IsDisposed) FormKit.Warn(this, ex.Message, "スケジュール解除"); }
-        finally { _busy = false; if (!IsDisposed) { UpdateButtons(); await ReloadAsync(); } }
+        finally { _busy = false; if (!IsDisposed) { UpdateButtons(); await ReloadAsync(keepInfo: true); } }
     }
 
     private void StartTray()

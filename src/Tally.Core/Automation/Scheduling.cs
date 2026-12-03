@@ -43,6 +43,23 @@ public static class Scheduling
     public static string[] DeleteArgs(string jobName) => new[] { "/Delete", "/F", "/TN", TaskName(jobName) };
 
     public static string[] QueryArgs(string jobName) => new[] { "/Query", "/TN", TaskName(jobName), "/FO", "LIST" };
+
+    /// <summary>登録内容を XML で得る引数。XML は表示言語に左右されないので、時刻や頻度を読める。</summary>
+    public static string[] QueryXmlArgs(string jobName) => new[] { "/Query", "/TN", TaskName(jobName), "/XML" };
+
+    /// <summary>schtasks /Query /XML の出力から、実行時刻と頻度を読む。読めなければ null。</summary>
+    public static string? DescribeXml(string xml)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(xml, @"<StartBoundary>([^<]*?T(\d{2}):(\d{2})[^<]*)</StartBoundary>");
+        if (!m.Success) return null;
+        var time = $"{m.Groups[2].Value}:{m.Groups[3].Value}";
+        // 「タイムゾーン間で同期」の登録は、UTC（末尾の Z）で書かれる。この PC の時刻に直す
+        if (m.Groups[1].Value.EndsWith('Z') && DateTimeOffset.TryParse(m.Groups[1].Value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var utc))
+            time = utc.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        var freq = xml.Contains("<ScheduleByWeek") ? (xml.Contains("<Saturday") || xml.Contains("<Sunday") ? "毎週" : "平日")
+                 : xml.Contains("<ScheduleByDay") ? "毎日" : "";
+        return freq.Length > 0 ? $"{freq} {time}" : time;
+    }
 }
 
 /// <summary>Windows 起動時の自動起動（HKCU\Software\Microsoft\Windows\CurrentVersion\Run）に書く内容。</summary>

@@ -97,4 +97,13 @@ public static class RunLog
         }
         return list;
     }
+
+    /// <summary>ジョブごとの、いちばん新しい実行。ログが無い・古くて外れたジョブは含まれない。</summary>
+    public static Dictionary<string, RunLogEntry> LastByJob(string path, int scan = 5000)
+    {
+        var map = new Dictionary<string, RunLogEntry>(StringComparer.Ordinal);
+        foreach (var e in Read(path, scan))   // 新しい順
+            map.TryAdd(e.Job, e);
+        return map;
+    }
 }
