@@ -67,7 +67,7 @@ public sealed class HistoryStore : IDisposable
 
     /// <summary>
     /// 履歴に行ごとの内容を保存するか。一致した行（理由なし）は件数だけ保存し、中身は残さない（10万行で履歴が100MB を超えるため）。
-    /// 一致でも、手動対応・あいまい一致で確定・既知の差異のように理由のある行は、あとで見直すので保存する。
+    /// 一致でも、手動対応・既知の差異のように理由のある行は、あとで見直すので保存する（あいまい一致で確定した行は要確認なので、これとは別に保存される）。前方・後方・部分一致で値が同じだった一致の行は理由が付かないため、対応の中身も保存しない。
     /// </summary>
     public static bool IsStored(RowResult r) => r.Verdict != Verdict.Match || r.Reason.Length > 0;
 
