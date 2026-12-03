@@ -30,6 +30,7 @@ public sealed class MainForm : Form
     public MainForm()
     {
         Text = "Tally 表突合";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? Icon;   // exeに埋め込んだアイコンを使う
         Width = 1000; Height = 650;
 
         var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, Padding = new Padding(8) };

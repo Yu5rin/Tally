@@ -5,6 +5,7 @@
 ## 構成
 - `src/Tally.Core`: UIに依存しないエンジン（読み込み・正規化・照合・Excel出力）。画面版・CLI版・フォルダ監視で共通利用する。
 - `src/Tally.App`: WinForms UI（net8.0-windows）。ロジックは持たず Core を呼ぶだけにする。
+  アイコンは `src/Tally.App/Assets/Tally.ico`（exeとウィンドウに設定）。元画像は `icon.png`。
 - `tests/Tally.Tests`: xUnit。エンジンの変更には必ずテストを付ける。
 
 ## ビルドとテスト
