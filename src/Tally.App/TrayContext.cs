@@ -12,6 +12,7 @@ internal sealed class TrayContext : ApplicationContext
     private AutomationForm? _form;
     private string? _openOnClick;
     private bool _running;
+    private readonly EventWaitHandle _exitEvent = new(false, EventResetMode.ManualReset, TrayCoordination.ExitEventName);
     private readonly HashSet<string> _notifiedErrors = new();   // 直らないエラーを30秒ごとに知らせ続けないため
 
     public TrayContext()
@@ -20,7 +21,7 @@ internal sealed class TrayContext : ApplicationContext
         var menu = new ContextMenuStrip();
         var open = new ToolStripMenuItem("管理画面を開く(&O)"); open.Click += (_, _) => ShowManager();
         var now = new ToolStripMenuItem("今すぐ確認(&C)"); now.Click += async (_, _) => await PollAsync();
-        var exit = new ToolStripMenuItem("終了(&X)"); exit.Click += (_, _) => ExitThread();
+        var exit = new ToolStripMenuItem("終了(&X)"); exit.Click += async (_, _) => { _status.Text = "終了します…"; while (_running) await Task.Delay(500); ExitThread(); };
         menu.Items.AddRange(new ToolStripItem[] { _status, new ToolStripSeparator(), open, now, new ToolStripSeparator(), exit });
         _icon.ContextMenuStrip = menu;
         _icon.DoubleClick += (_, _) => ShowManager();
@@ -28,6 +29,13 @@ internal sealed class TrayContext : ApplicationContext
         _timer.Tick += async (_, _) => await PollAsync();
         _timer.Start();
         _ = PollAsync();   // 起動直後にも1回確認する
+        // 更新などから終了を頼まれたら、処理中ならその回が終わってから終了する
+        var ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();   // メニューを作った後なので、画面のスレッドの文脈が取れる
+        new Thread(() =>
+        {
+            try { _exitEvent.WaitOne(); } catch (ObjectDisposedException) { return; }   // 通常の終了で閉じられたとき
+            ui.Post(async _ => { while (_running) await Task.Delay(500); ExitThread(); }, null);
+        }) { IsBackground = true }.Start();
     }
 
     private void ShowManager()
@@ -81,7 +89,7 @@ internal sealed class TrayContext : ApplicationContext
 
     protected override void ExitThreadCore()
     {
-        _timer.Stop(); _icon.Visible = false; _icon.Dispose(); _form?.Dispose();
+        _timer.Stop(); _exitEvent.Dispose(); _icon.Visible = false; _icon.Dispose(); _form?.Dispose();
         base.ExitThreadCore();
     }
 }

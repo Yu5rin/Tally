@@ -17,6 +17,22 @@ internal sealed class UpdateController
 
     public static Version Current => typeof(UpdateController).Assembly.GetName().Version is { } v ? new Version(v.Major, v.Minor, Math.Max(v.Build, 0)) : new Version(0, 0, 0);
 
+    /// <summary>前回の更新の結果（成功・失敗とその理由）があれば、一度だけ知らせる。</summary>
+    public void ShowPreviousResult()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, UpdateInstaller.ResultFileName);
+        try
+        {
+            if (!File.Exists(path)) return;
+            var lines = File.ReadAllText(path).Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+            File.Delete(path);
+            if (lines.Count == 0) return;
+            var ok = lines[0].TrimStart('\uFEFF') == "OK";
+            MessageBox.Show(_owner, string.Join("\n", lines.Skip(1)) + (ok ? $"\n\n現在の版: {Current}" : ""), ok ? "Tally の更新" : "Tally の更新に失敗しました", MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        }
+        catch { /* 結果を読めなくても、起動は続ける */ }
+    }
+
     public void SetCheckOnStartup(bool on) { Settings.CheckUpdatesOnStartup = on; Settings.Save(_settingsPath); }
 
     /// <summary>起動時の自動確認（設定でオフにできる）。新版がなければ何も表示しない。</summary>
@@ -80,12 +96,21 @@ internal sealed class UpdateController
     /// <summary>zipを展開し、自分の終了後にファイルを差し替えて再起動するスクリプトを起動して、アプリを閉じる。</summary>
     private void Apply(string zip)
     {
+        // 常駐（タスクトレイ）が動いていると、ファイルを掴んでいて上書きできない。終了してよいか確かめ、更新後に再開する
+        var trayRunning = TrayCoordination.IsTrayRunning();
+        if (trayRunning)
+        {
+            var ok = MessageBox.Show(_owner, "常駐（タスクトレイのフォルダ監視）が動いています。更新のため、いったん終了し、更新後に再開します。よろしいですか？\n\n（スケジュール実行が処理中のときは、終わるまで最大60秒待ちます）", "Tally の更新", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK;
+            if (!ok) return;
+        }
         var staging = Path.Combine(Path.GetTempPath(), "Tally-update", "staging");
         UpdateInstaller.Stage(zip, staging);
         var script = Path.Combine(Path.GetTempPath(), "Tally-update", "apply.ps1");
         // Windows PowerShell 5.1 は BOM なしだと日本語パスを誤読するため UTF-8 BOM 付きで書く
-        File.WriteAllText(script, UpdateInstaller.BuildApplyScript(Environment.ProcessId, staging, AppContext.BaseDirectory.TrimEnd('\\', '/')), new System.Text.UTF8Encoding(true));
+        File.WriteAllText(script, UpdateInstaller.BuildApplyScript(Environment.ProcessId, staging, AppContext.BaseDirectory.TrimEnd('\\', '/'), restartTray: trayRunning), new System.Text.UTF8Encoding(true));
         Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"") { UseShellExecute = false, CreateNoWindow = true });
+        // 展開とスクリプトの起動に成功してから常駐に終了を頼む（失敗したときに、常駐だけが止まったままにならない）。スクリプトが終了を待って差し替え、再開する
+        if (trayRunning) TrayCoordination.RequestTrayExit();
         Application.Exit();
     }
 }

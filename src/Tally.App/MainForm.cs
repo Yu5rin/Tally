@@ -102,7 +102,7 @@ public sealed class MainForm : Form
         Controls.Add(bar);
         Controls.Add(top);
         BuildMenu();
-        Shown += async (_, _) => { _ = PurgeHistoryAsync(); await _update.CheckOnStartupAsync(); };
+        Shown += async (_, _) => { _update.ShowPreviousResult(); _ = PurgeHistoryAsync(); await _update.CheckOnStartupAsync(); };
         FormClosed += (_, _) => _history?.Dispose();
 
         foreach (var tb in new[] { _pathA, _pathB })
