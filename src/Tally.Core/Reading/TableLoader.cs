@@ -19,13 +19,26 @@ public static class TableLoader
     {
         options ??= new LoadOptions();
         var ext = Path.GetExtension(path).ToLowerInvariant();
-        var rows = ext switch
+        var sheet = "";
+        List<string[]> rows;
+        switch (ext)
         {
-            ".xlsx" or ".xlsm" or ".xls" => ReadExcel(path, options, out _),
-            ".csv" or ".tsv" or ".txt" => ReadCsv(path, options),
-            _ => throw new NotSupportedException($"未対応の形式です: {ext}"),
+            case ".xlsx" or ".xlsm" or ".xls":
+                rows = ReadExcel(path, options, out var names);
+                sheet = options.SheetName ?? names.FirstOrDefault() ?? "";
+                break;
+            case ".csv" or ".tsv" or ".txt":
+                rows = ReadCsv(path, options);
+                break;
+            default:
+                throw new NotSupportedException($"未対応の形式です: {ext}");
+        }
+        var t = BuildTable(Path.GetFileName(path), rows, options);
+        return new Table(t.Name, t.Headers, t.Rows)
+        {
+            SourcePath = path, SheetName = sheet, HeaderRowNumber = Math.Max(1, options.HeaderRow),
+            SourceRowNumbers = t.SourceRowNumbers,
         };
-        return BuildTable(Path.GetFileName(path), rows, options);
     }
 
     /// <summary>Excelのシート名一覧。</summary>
@@ -56,15 +69,17 @@ public static class TableLoader
 
         var last = o.LastRow > 0 ? Math.Min(o.LastRow, rows.Count) : rows.Count;
         var body = new List<string[]>();
+        var numbers = new List<int>();
         for (var i = headerIdx + 1; i < last; i++)
         {
             var r = rows[i];
             if (r.All(string.IsNullOrWhiteSpace)) continue;   // 完全な空行は読み飛ばす
+            numbers.Add(i + 1);
             var padded = new string[width];
             for (var c = 0; c < width; c++) padded[c] = c < r.Length ? r[c] : "";
             body.Add(padded);
         }
-        return new Table(name, headers, body);
+        return new Table(name, headers, body) { SourceRowNumbers = numbers };
     }
 
     private static List<string[]> ReadExcel(string path, LoadOptions o, out List<string> sheetNames)

@@ -15,19 +15,33 @@ public static class TableMatcher
         var keysA = BuildKeys(a, cfg.KeyColsA, cfg.KeyStepsA, cfg.KeyNormalize, ct);
         var keysB = BuildKeys(b, cfg.KeyColsB, cfg.KeyStepsB, cfg.KeyNormalize, ct);
 
+        var forcedPre = ResolveManual(a, b, cfg);
+        var forcedBRows = new HashSet<int>(forcedPre.Values);
         var groupB = new Dictionary<string, List<int>>();
         for (var i = 0; i < keysB.Length; i++)
-            if (keysB[i] != null) (groupB.TryGetValue(keysB[i]!, out var l) ? l : groupB[keysB[i]!] = new()).Add(i);
+            if (keysB[i] != null && !forcedBRows.Contains(i)) (groupB.TryGetValue(keysB[i]!, out var l) ? l : groupB[keysB[i]!] = new()).Add(i);
         var groupA = new Dictionary<string, List<int>>();
         for (var i = 0; i < keysA.Length; i++)
-            if (keysA[i] != null) (groupA.TryGetValue(keysA[i]!, out var l) ? l : groupA[keysA[i]!] = new()).Add(i);
+            if (keysA[i] != null && !forcedPre.ContainsKey(i)) (groupA.TryGetValue(keysA[i]!, out var l) ? l : groupA[keysA[i]!] = new()).Add(i);
 
         var result = new MatchResult();
         var usedB = new HashSet<int>();
+        var forced = forcedPre;
+        foreach (var fj in forced.Values) usedB.Add(fj);
 
         for (var i = 0; i < a.Rows.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
+            if (forced.TryGetValue(i, out var forcedB))
+            {
+                var fd = ComparePairs(a, b, i, forcedB, cfg.Pairs);
+                result.Rows.Add(new RowResult
+                {
+                    Verdict = fd.Count == 0 ? Verdict.Match : Verdict.Diff, Key = DisplayKey(a, cfg.KeyColsA, i),
+                    RowA = i, RowB = forcedB, DiffPairs = fd, Reason = "手動対応",
+                });
+                continue;
+            }
             var key = keysA[i];
             if (key == null)
             {
@@ -87,11 +101,84 @@ public static class TableMatcher
                 ? new RowResult { Verdict = Verdict.NeedsReview, Key = DisplayKey(b, cfg.KeyColsB, j), RowB = j, Reason = $"キー重複（A:{dupA}件、B:{dupB}件）" }
                 : new RowResult { Verdict = Verdict.BOnly, Key = DisplayKey(b, cfg.KeyColsB, j), RowB = j });
         }
+        if (cfg.FindCandidates) AttachCandidates(a, b, keysA, keysB, result, ct);
         return result;
     }
 
+    /// <summary>手動の対応表からA行→B行の強制対応を作る。キーは画面表示（元の値）で突き合わせる。</summary>
+    private static Dictionary<int, int> ResolveManual(Table a, Table b, MatchConfig cfg)
+    {
+        var map = new Dictionary<int, int>();
+        if (cfg.ManualMap.Count == 0) return map;
+        var n = cfg.KeyNormalize;
+        string N(string d) => string.Join("\u001F", d.Split(" / ").Select(p => Normalizer.Normalize(p, n)));
+        var rowsA = new Dictionary<string, List<int>>();
+        for (var i = 0; i < a.Rows.Count; i++) (rowsA.TryGetValue(N(DisplayKey(a, cfg.KeyColsA, i)), out var l) ? l : rowsA[N(DisplayKey(a, cfg.KeyColsA, i))] = new()).Add(i);
+        var rowsB = new Dictionary<string, List<int>>();
+        for (var j = 0; j < b.Rows.Count; j++) (rowsB.TryGetValue(N(DisplayKey(b, cfg.KeyColsB, j)), out var l) ? l : rowsB[N(DisplayKey(b, cfg.KeyColsB, j))] = new()).Add(j);
+        var takenB = new HashSet<int>();
+        foreach (var m in cfg.ManualMap)
+        {
+            if (!rowsA.TryGetValue(N(m.KeyA), out var la) || !rowsB.TryGetValue(N(m.KeyB), out var lb)) continue;
+            foreach (var i in la)
+            {
+                if (map.ContainsKey(i)) continue;
+                var j = lb.FirstOrDefault(x => !takenB.Contains(x), -1);
+                if (j < 0) break;
+                map[i] = j; takenB.Add(j);
+            }
+        }
+        return map;
+    }
+
+    private const long CandidateBudget = 4_000_000;
+
     /// <summary>
-    /// 前方・後方・部分一致。完全一致で相手が見つからなかったA行について、候補のB行を探す。
+    /// 一致しなかった行に近い候補を最大3件付ける（前方一致→後方一致→類似度の順に近い）。
+    /// 比較回数が多すぎる場合（大量の不一致）は、性能のため付与を省く。
+    /// </summary>
+    private static void AttachCandidates(Table a, Table b, string?[] keysA, string?[] keysB, MatchResult result, CancellationToken ct)
+    {
+        var aOnly = result.Rows.Select((r, i) => (r, i)).Where(x => x.r.Verdict == Verdict.AOnly).ToList();
+        var bOnly = result.Rows.Select((r, i) => (r, i)).Where(x => x.r.Verdict == Verdict.BOnly).ToList();
+        if (aOnly.Count == 0 || bOnly.Count == 0 || (long)aOnly.Count * bOnly.Count > CandidateBudget) return;
+
+        foreach (var (r, i) in aOnly)
+        {
+            ct.ThrowIfCancellationRequested();
+            var c = Top3(keysA[r.RowA!.Value]!, bOnly.Select(x => (x.r.RowB!.Value, keysB[x.r.RowB!.Value]!)));
+            if (c.Count > 0) result.Rows[i] = Clone(r, c);
+        }
+        foreach (var (r, i) in bOnly)
+        {
+            ct.ThrowIfCancellationRequested();
+            var c = Top3(keysB[r.RowB!.Value]!, aOnly.Select(x => (x.r.RowA!.Value, keysA[x.r.RowA!.Value]!)));
+            if (c.Count > 0) result.Rows[i] = Clone(r, c);
+        }
+    }
+
+    private static RowResult Clone(RowResult r, List<Candidate> c) => new()
+    {
+        Verdict = r.Verdict, Key = r.Key, RowA = r.RowA, RowB = r.RowB, DiffPairs = r.DiffPairs, Reason = r.Reason, Candidates = c,
+    };
+
+    private static List<Candidate> Top3(string key, IEnumerable<(int Row, string Key)> pool)
+    {
+        const double minScore = 50;
+        var list = new List<Candidate>();
+        foreach (var (row, other) in pool)
+        {
+            if (other.Length == 0) continue;
+            var score = IsPartialMatch(key, other, KeyMatchMode.Prefix) ? 100
+                      : IsPartialMatch(key, other, KeyMatchMode.Suffix) ? 99
+                      : Similarity.Percent(key, other);
+            if (score >= minScore) list.Add(new Candidate(row, Math.Round(score, 1)));
+        }
+        return list.OrderByDescending(c => c.Score).ThenBy(c => c.Row).Take(3).ToList();
+    }
+
+    /// <summary>
+    /// 前方・後方・部分・あいまい一致。完全一致で相手が見つからなかったA行について、候補のB行を探す。
     /// 候補が1件で他のA行と競合しなければ確定し、複数・競合は自動で確定せず「要確認」にする。
     /// </summary>
     private static void ResolvePartial(Table a, Table b, MatchConfig cfg, string?[] keysA, string?[] keysB,
@@ -111,7 +198,7 @@ public static class TableMatcher
             var rr = result.Rows[ri];
             if (rr.Verdict != Verdict.AOnly) continue;
             var ka = keysA[rr.RowA!.Value]!;
-            var list = pool.Where(j => IsPartialMatch(ka, keysB[j]!, cfg.KeyMode)).ToList();
+            var list = pool.Where(j => IsPartialMatch(ka, keysB[j]!, cfg.KeyMode, cfg.FuzzyThreshold)).ToList();
             if (list.Count == 0) continue;
             cands[ri] = list;
             foreach (var j in list) claims[j] = claims.GetValueOrDefault(j) + 1;
@@ -125,10 +212,13 @@ public static class TableMatcher
                 var j = list[0];
                 usedB.Add(j);
                 var diffs = ComparePairs(a, b, rr.RowA!.Value, j, cfg.Pairs);
+                var fuzzy = cfg.KeyMode == KeyMatchMode.Fuzzy;
                 result.Rows[ri] = new RowResult
                 {
-                    Verdict = diffs.Count == 0 ? Verdict.Match : Verdict.Diff,
+                    // あいまい一致で確定した行は、見落とし防止のため必ず要確認にする
+                    Verdict = fuzzy ? Verdict.NeedsReview : diffs.Count == 0 ? Verdict.Match : Verdict.Diff,
                     Key = rr.Key, RowA = rr.RowA, RowB = j, DiffPairs = diffs,
+                    Reason = fuzzy ? $"あいまい一致で確定（類似度{Similarity.Percent(keysA[rr.RowA!.Value]!, keysB[j]!):0.#}%）" : "",
                 };
             }
             else
@@ -145,13 +235,14 @@ public static class TableMatcher
 
     private static string ModeLabel(KeyMatchMode m) => m switch
     {
-        KeyMatchMode.Prefix => "前方", KeyMatchMode.Suffix => "後方", _ => "部分",
+        KeyMatchMode.Prefix => "前方", KeyMatchMode.Suffix => "後方", KeyMatchMode.Fuzzy => "あいまい", _ => "部分",
     };
 
     /// <summary>短い方が長い方の先頭／末尾／内部と一致するか。</summary>
-    public static bool IsPartialMatch(string x, string y, KeyMatchMode mode)
+    public static bool IsPartialMatch(string x, string y, KeyMatchMode mode, double fuzzyThreshold = 80)
     {
         if (x.Length == 0 || y.Length == 0) return false;
+        if (mode == KeyMatchMode.Fuzzy) return Similarity.Percent(x, y) >= fuzzyThreshold;
         var (shortS, longS) = x.Length <= y.Length ? (x, y) : (y, x);
         return mode switch
         {

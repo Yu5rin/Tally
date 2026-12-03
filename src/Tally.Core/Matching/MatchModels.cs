@@ -5,7 +5,7 @@ public enum Verdict { Match, Diff, AOnly, BOnly, NeedsReview }
 public enum CompareMethod { Text, Number, Date }
 
 /// <summary>キーの一致方式。完全一致以外は、短い方が長い方に含まれるかで判定する。</summary>
-public enum KeyMatchMode { Exact, Prefix, Suffix, Contains }
+public enum KeyMatchMode { Exact, Prefix, Suffix, Contains, Fuzzy }
 
 /// <summary>比較する列のペアと比較方法。</summary>
 public sealed class ColumnPair
@@ -25,6 +25,15 @@ public sealed class ColumnPair
     public NormalizeOptions Normalize { get; set; } = new();
 }
 
+public sealed class ManualPair
+{
+    public string KeyA { get; set; } = "";
+    public string KeyB { get; set; } = "";
+}
+
+/// <summary>近い候補（Bの行と類似度）。</summary>
+public sealed record Candidate(int Row, double Score);
+
 public sealed class MatchConfig
 {
     /// <summary>キー列（1〜5列）。</summary>
@@ -35,6 +44,12 @@ public sealed class MatchConfig
     public Dictionary<int, List<KeyProcessing.KeyStep>> KeyStepsA { get; set; } = new();
     public Dictionary<int, List<KeyProcessing.KeyStep>> KeyStepsB { get; set; } = new();
     public KeyMatchMode KeyMode { get; set; } = KeyMatchMode.Exact;
+    /// <summary>あいまい一致の閾値（類似度%）。</summary>
+    public double FuzzyThreshold { get; set; } = 80;
+    /// <summary>手動の対応付け（A行のキー表示 ↔ B行のキー表示）。プリセットに蓄積し、次回から自動で一致扱いにする。</summary>
+    public List<ManualPair> ManualMap { get; set; } = new();
+    /// <summary>一致しなかった行に「近い候補」を付けるか。</summary>
+    public bool FindCandidates { get; set; } = true;
     public List<ColumnPair> Pairs { get; set; } = new();
 }
 
@@ -48,6 +63,8 @@ public sealed class RowResult
     public List<int> DiffPairs { get; init; } = new();
     /// <summary>要確認の理由。</summary>
     public string Reason { get; init; } = "";
+    /// <summary>一致しなかった行の「近い候補」（最大3件、近い順）。AのみにはBの行、BのみにはAの行を示す。</summary>
+    public List<Candidate> Candidates { get; init; } = new();
 }
 
 public sealed class MatchResult
