@@ -40,7 +40,7 @@ public static class FolderComparer
 
     public static string Label(FolderVerdict v) => v switch
     {
-        FolderVerdict.Same => "同一", FolderVerdict.Changed => "内容が違う", FolderVerdict.AOnly => "Aのみ", _ => "Bのみ",
+        FolderVerdict.Same => "一致", FolderVerdict.Changed => "相違", FolderVerdict.AOnly => "Aのみ", _ => "Bのみ",
     };
 
     public static void Export(string path, string folderA, string folderB, IReadOnlyList<FolderEntry> entries)
