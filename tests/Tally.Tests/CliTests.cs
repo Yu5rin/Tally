@@ -71,4 +71,13 @@ public sealed class CliTests : IDisposable
         MakePreset(); Book(P("a.xlsx"), ("X", 1)); Book(P("b.xlsx"), ("X", 1));
         Assert.Equal(0, Cli("--preset", "月次", "--a", P("a.xlsx"), "--b", P("b.xlsx"), "--out", P("r.xlsx")).code);
     }
+
+    [Fact]
+    public void 並列読み込みは片方のエラーを元の例外で返す()
+    {
+        Book(P("a.xlsx"), ("X", 1));
+        Assert.Throws<FileNotFoundException>(() => TableLoader.LoadPair(P("a.xlsx"), null, P("none.xlsx"), null));
+        var (a, b) = TableLoader.LoadPair(P("a.xlsx"), null, P("a.xlsx"), null);
+        Assert.Single(a.Rows); Assert.Single(b.Rows);
+    }
 }
