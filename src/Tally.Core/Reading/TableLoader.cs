@@ -41,6 +41,16 @@ public static class TableLoader
         };
     }
 
+    /// <summary>AとBを並列に読み込む（10万行規模のxlsxで待ち時間をほぼ半分にする）。</summary>
+    public static (Table A, Table B) LoadPair(string pathA, LoadOptions? optA, string pathB, LoadOptions? optB)
+    {
+        var ta = Task.Run(() => Load(pathA, optA));
+        var tb = Task.Run(() => Load(pathB, optB));
+        try { Task.WaitAll(ta, tb); }
+        catch (AggregateException ex) { throw ex.InnerExceptions[0]; }
+        return (ta.Result, tb.Result);
+    }
+
     /// <summary>Excelのシート名一覧。</summary>
     public static IReadOnlyList<string> GetSheetNames(string path)
     {

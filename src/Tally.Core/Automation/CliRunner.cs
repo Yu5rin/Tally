@@ -21,8 +21,7 @@ public static class JobRunner
         try
         {
             var preset = new PresetStore(presetsDir).Load(presetName);
-            var a = TableLoader.Load(pathA, preset.LoadOptionsA());
-            var b = TableLoader.Load(pathB, preset.LoadOptionsB());
+            var (a, b) = TableLoader.LoadPair(pathA, preset.LoadOptionsA(), pathB, preset.LoadOptionsB());
             var cfg = preset.ToConfig(a, b);
             var res = TableMatcher.Match(a, b, cfg);
             var full = Path.GetFullPath(outPath);

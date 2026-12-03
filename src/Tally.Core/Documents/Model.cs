@@ -28,9 +28,9 @@ public sealed class TextBlock
 
 public sealed class DocumentContent
 {
-    public string Name { get; init; } = "";
-    public string Path { get; init; } = "";
-    public DateTime Modified { get; init; }
+    public string Name { get; set; } = "";
+    public string Path { get; set; } = "";
+    public DateTime Modified { get; set; }
     public List<TextBlock> Blocks { get; } = new();
     /// <summary>pptxのみ。スライド単位の情報。</summary>
     public List<SlideInfo> Slides { get; } = new();

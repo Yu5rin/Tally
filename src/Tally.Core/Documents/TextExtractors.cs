@@ -17,9 +17,27 @@ public static class DocumentReader
             ".docx" => DocxExtractor.Read(path),
             ".pptx" => PptxExtractor.Read(path),
             ".pdf" => PdfExtractor.Read(path),
-            ".doc" or ".ppt" => throw new NotSupportedException($"{ext} はPhase 6でWord／PowerPoint経由の変換に対応します。docx／pptxに変換してから比較してください。"),
+            ".doc" or ".ppt" => ReadLegacy(path, ext),
             _ => throw new NotSupportedException($"未対応の形式です: {ext}"),
         };
+    }
+
+    /// <summary>旧形式（.doc/.ppt）を変換するもの。既定は Word／PowerPoint（COM）。テストでは差し替える。</summary>
+    public static IOfficeConverter Converter { get; set; } = new ComOfficeConverter();
+
+    /// <summary>.doc/.ppt を一時フォルダで .docx/.pptx に変換して読む。元ファイルは読み取りのみで、一時ファイルは必ず消す。</summary>
+    private static DocumentContent ReadLegacy(string path, string ext)
+    {
+        var tmp = Directory.CreateTempSubdirectory("tally-conv").FullName;
+        try
+        {
+            var dest = Path.Combine(tmp, Path.GetFileNameWithoutExtension(path) + (ext == ".doc" ? ".docx" : ".pptx"));
+            Converter.Convert(path, dest);
+            var d = ext == ".doc" ? DocxExtractor.Read(dest) : PptxExtractor.Read(dest);
+            d.Name = Path.GetFileName(path); d.Path = path; d.Modified = File.GetLastWriteTime(path);
+            return d;
+        }
+        finally { try { Directory.Delete(tmp, true); } catch { /* 一時ファイルの削除失敗は無視 */ } }
     }
 
     internal static FileStream OpenShared(string path) =>

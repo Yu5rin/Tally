@@ -90,8 +90,6 @@ public sealed class ExtractorTests : IDisposable
     [Fact]
     public void 旧形式と未対応形式は分かるメッセージ()
     {
-        File.WriteAllText(P("a.doc"), "x");
-        Assert.Contains("Phase 6", Assert.Throws<NotSupportedException>(() => DocumentReader.Read(P("a.doc"))).Message);
         File.WriteAllText(P("a.xyz"), "x");
         Assert.Throws<NotSupportedException>(() => DocumentReader.Read(P("a.xyz")));
     }
@@ -112,5 +110,56 @@ public sealed class ExtractorTests : IDisposable
         TestFiles.Docx(P("a.docx"), new[] { "This is the first line" });
         TestFiles.Pdf(P("a.pdf"), new[] { ("This is the first line", 72, 700) });
         Assert.Empty(DocDiffer.Compare(DocumentReader.Read(P("a.docx")), DocumentReader.Read(P("a.pdf"))).Items);
+    }
+
+    private sealed class FakeConverter(Action<string, string> f) : IOfficeConverter
+    {
+        public List<string> Calls { get; } = new();
+        public void Convert(string source, string dest) { Calls.Add(Path.GetFileName(source) + "→" + Path.GetFileName(dest)); f(source, dest); }
+    }
+
+    [Fact]
+    public void 旧形式は変換経由で読み_元の名前とパスを保ち_一時ファイルを残さない()
+    {
+        File.WriteAllText(P("old.doc"), "旧形式のダミー");
+        File.WriteAllText(P("old.ppt"), "旧形式のダミー");
+        string? tmpDir = null;
+        var fake = new FakeConverter((src, dest) =>
+        {
+            tmpDir = Path.GetDirectoryName(dest);
+            if (dest.EndsWith(".docx")) TestFiles.Docx(dest, new[] { "第一段落です", "第二段落です" });
+            else TestFiles.Pptx(dest, ("売上", "100万円です", null));
+        });
+        var saved = DocumentReader.Converter; DocumentReader.Converter = fake;
+        try
+        {
+            var d = DocumentReader.Read(P("old.doc"));
+            Assert.Equal("old.doc", d.Name); Assert.Equal(P("old.doc"), d.Path);
+            Assert.Equal(new[] { "第一段落です", "第二段落です" }, d.Blocks.Select(b => b.Text).ToArray());
+            Assert.False(Directory.Exists(tmpDir));                       // 一時フォルダは消える
+            Assert.Single(DocumentReader.Read(P("old.ppt")).Slides);
+            Assert.Equal(new[] { "old.doc→old.docx", "old.ppt→old.pptx" }, fake.Calls);
+            Assert.Equal("旧形式のダミー", File.ReadAllText(P("old.doc")));   // 元ファイルは変更しない
+        }
+        finally { DocumentReader.Converter = saved; }
+    }
+
+    [Fact]
+    public void 変換に失敗したら例外を伝え一時ファイルは消す()
+    {
+        File.WriteAllText(P("bad.doc"), "x");
+        string? tmpDir = null;
+        var saved = DocumentReader.Converter;
+        DocumentReader.Converter = new FakeConverter((_, dest) => { tmpDir = Path.GetDirectoryName(dest); throw new NotSupportedException("Word が見つかりません"); });
+        try { Assert.Contains("Word", Assert.Throws<NotSupportedException>(() => DocumentReader.Read(P("bad.doc"))).Message); Assert.False(Directory.Exists(tmpDir)); }
+        finally { DocumentReader.Converter = saved; }
+    }
+
+    [Fact]
+    public void Windows以外ではOffice変換不可を分かる文面で返す()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        File.WriteAllText(P("a.doc"), "x");
+        Assert.Contains("Windows", Assert.Throws<NotSupportedException>(() => DocumentReader.Read(P("a.doc"))).Message);
     }
 }
