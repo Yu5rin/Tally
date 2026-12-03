@@ -1,16 +1,18 @@
 # Tally 開発ルール
 
-仕様は `docs/仕様書.md`（v0.2）。開発フェーズは仕様書の「開発フェーズ」に従い、現在は Phase 1（表突合MVP）。
+仕様は `docs/仕様書.md`（v0.2）。開発フェーズは仕様書の「開発フェーズ」に従う。Phase 1〜5 のエンジンと、Phase 6 のうち OCR・.doc/.ppt・フォルダ比較・3表照合・更新機能まで実装済み。文書比較などの画面、PDF左右並べ出力、メール下書きは未実装。
 
 ## 構成
 - `src/Tally.Core`: UIに依存しないエンジン（読み込み・正規化・照合・Excel出力）。画面版・CLI版・フォルダ監視で共通利用する。
-- `src/Tally.App`: WinForms UI（net8.0-windows）。ロジックは持たず Core を呼ぶだけにする。
+- `src/Tally.Windows`: Windows 標準機能を使う部品（スキャンPDFのOCR。net8.0-windows10.0.19041.0）。Core の `IPdfOcr` を実装する。
+- `src/Tally.Cli`: コマンドライン版（tally-cli）。
+- `src/Tally.App`: WinForms UI（net8.0-windows10.0.19041.0）。ロジックは持たず Core を呼ぶだけにする。
   アイコンは `src/Tally.App/Assets/Tally.ico`（exeとウィンドウに設定）。元画像は `icon.png`。
 - `tests/Tally.Tests`: xUnit。エンジンの変更には必ずテストを付ける。
 
 ## ビルドとテスト
 - Linux（クラウドセッション）: `dotnet test tests/Tally.Tests`（.NET 8 SDKは `apt-get install -y dotnet-sdk-8.0`）。
-  Linux の SDK には WindowsDesktop が無く、`Tally.App` はビルドできない。UI変更はWindowsで `dotnet build Tally.sln` して確認する。
+  Linux の SDK には WindowsDesktop が無く、`Tally.App` はビルドできない（`Tally.Windows` は Linux でもビルドできる）。UI変更はWindowsで `dotnet build Tally.sln` して確認する。
 - Windows: `dotnet build Tally.sln` / `dotnet test`。
 
 ## 方針
