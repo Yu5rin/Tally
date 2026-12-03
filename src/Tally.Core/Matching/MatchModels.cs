@@ -1,0 +1,50 @@
+namespace Tally.Core.Matching;
+
+public enum Verdict { Match, Diff, AOnly, BOnly, NeedsReview }
+
+public enum CompareMethod { Text, Number, Date }
+
+/// <summary>比較する列のペアと比較方法。</summary>
+public sealed class ColumnPair
+{
+    public int ColA { get; set; }
+    public int ColB { get; set; }
+    public string Name { get; set; } = "";
+    public CompareMethod Method { get; set; } = CompareMethod.Text;
+    /// <summary>数値の許容誤差（絶対値）。</summary>
+    public decimal AbsTolerance { get; set; }
+    /// <summary>数値の許容誤差（相対値・%）。</summary>
+    public decimal RelTolerancePercent { get; set; }
+    /// <summary>日付の許容日数。</summary>
+    public int DayTolerance { get; set; }
+    /// <summary>Aが空欄なら比較しない。</summary>
+    public bool SkipIfAEmpty { get; set; }
+    public NormalizeOptions Normalize { get; set; } = new();
+}
+
+public sealed class MatchConfig
+{
+    /// <summary>キー列（1〜5列）。</summary>
+    public List<int> KeyColsA { get; set; } = new();
+    public List<int> KeyColsB { get; set; } = new();
+    public NormalizeOptions KeyNormalize { get; set; } = new();
+    public List<ColumnPair> Pairs { get; set; } = new();
+}
+
+public sealed class RowResult
+{
+    public Verdict Verdict { get; init; }
+    public string Key { get; init; } = "";
+    public int? RowA { get; init; }
+    public int? RowB { get; init; }
+    /// <summary>相違のあった比較列（Pairsのインデックス）。</summary>
+    public List<int> DiffPairs { get; init; } = new();
+    /// <summary>要確認の理由。</summary>
+    public string Reason { get; init; } = "";
+}
+
+public sealed class MatchResult
+{
+    public List<RowResult> Rows { get; } = new();
+    public int Count(Verdict v) => Rows.Count(r => r.Verdict == v);
+}
