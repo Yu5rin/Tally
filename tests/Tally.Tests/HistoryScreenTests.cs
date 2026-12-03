@@ -59,6 +59,22 @@ public sealed class HistoryScreenTests : IDisposable
     }
 
     [Fact]
+    public void 別の接続で付けた確認記録は_読み直すと取り込まれる()
+    {
+        using var s = new HistoryStore(P("h.db"));
+        using var s2 = new HistoryStore(P("h.db"));
+        var (a, b, cfg, res) = Sample();
+        var id = s.SaveRun("月次", DateTime.Now, a, b, cfg, res);
+        var main = new RunReviews(s, id);
+        main.SetMemo("K2", "old");
+        var hist = new RunReviews(s2, id);
+        hist.SetChecked("K2", true); hist.SetMemo("K2", "fixed"); hist.SetMemo("K3", "added");
+        Assert.Equal("old", main.Memo("K2"));
+        main.Reload();
+        Assert.True(main.IsChecked("K2")); Assert.Equal("fixed", main.Memo("K2")); Assert.Equal("added", main.Memo("K3"));
+    }
+
+    [Fact]
     public void 確認記録は実行ごとに分かれ_別の実行へ移らない()
     {
         using var s = new HistoryStore(P("h.db"));

@@ -7,9 +7,16 @@ namespace Tally.Core.History;
 public sealed class RunReviews
 {
     private readonly HistoryStore _store;
-    private readonly Dictionary<string, ReviewRecord> _map;
+    private Dictionary<string, ReviewRecord> _map;
 
     public long RunId { get; }
+
+    /// <summary>履歴から読み直す。履歴の画面など、別の画面で付けた記録を取り込む（出力の直前に使う）。読めなかったときは、覚えている内容のままにする。</summary>
+    public void Reload()
+    {
+        try { _map = _store.GetReviews(RunId).ToDictionary(r => r.Key, StringComparer.Ordinal); }
+        catch (Exception) { }
+    }
 
     public RunReviews(HistoryStore store, long runId)
     {

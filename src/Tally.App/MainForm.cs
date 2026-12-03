@@ -624,6 +624,7 @@ public sealed class MainForm : Form
         var dest = FormKit.SaveAs(this, "Excel|*.xlsx", ResultExporter.DefaultFileName(_ranA.Name, _ranB.Name, DateTime.Now), new[] { _ranA.SourcePath, _ranB.SourcePath });
         if (dest == null) return;
         var a = _ranA; var b = _ranB; var cfg = _cfg; var res = _result;
+        _reviews?.Reload();   // 履歴の画面で付けた分も入れる
         var reviews = _reviews?.Records;   // 付けた確認済み・メモを、出力の「確認記録」シートに入れる（別スレッドから画面の記録を触らないよう、先に写す）
         _export.Enabled = false; _summary.Text = "出力中...";
         try
