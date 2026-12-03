@@ -67,6 +67,9 @@ internal sealed class TrayContext : ApplicationContext
             var notes = results.Select(JobCycle.Decide).Where(n => n != null).Select(n => n!).ToList();
             // 前回と同じエラーは、直るまで繰り返し知らせない（直ったら、また起きたときに知らせる）
             var errorTexts = notes.Where(n => n.Level == NotificationLevel.Error).Select(n => n.Title + "|" + n.Text).ToHashSet();
+            // 再試行の待ち時間で見送っている組があるジョブは、通知済みのエラーを忘れない（忘れると、再試行のたびに同じエラーを知らせ直す）
+            foreach (var w in results.Where(r => r.Waiting > 0))
+                foreach (var k in _notifiedErrors.Where(k => k.StartsWith($"Tally: {w.Job.Name}|", StringComparison.Ordinal)).ToList()) errorTexts.Add(k);
             notes = notes.Where(n => n.Level != NotificationLevel.Error || !_notifiedErrors.Contains(n.Title + "|" + n.Text)).ToList();
             _notifiedErrors.IntersectWith(errorTexts); _notifiedErrors.UnionWith(errorTexts);
             if (notes.Count > 0) Notify(notes);

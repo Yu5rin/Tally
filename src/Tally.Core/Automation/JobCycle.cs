@@ -3,7 +3,7 @@ using System.Text;
 namespace Tally.Core.Automation;
 
 /// <summary>1つのジョブを1回処理した結果。処理できなかったときは Error に理由が入る（他のジョブは続けて処理する）。</summary>
-public sealed record JobCycleResult(FolderJobConfig Job, IReadOnlyList<FolderJobEntry> Entries, string? Error, bool Busy = false);
+public sealed record JobCycleResult(FolderJobConfig Job, IReadOnlyList<FolderJobEntry> Entries, string? Error, bool Busy = false, int Waiting = 0);
 
 /// <summary>通知の重さ。</summary>
 public enum NotificationLevel { Info, Warning, Error }
@@ -25,8 +25,8 @@ public static class JobCycle
         {
             try
             {
-                var entries = FolderJobRunner.ProcessOnce(job.Config, presetsDir, registry.LogPath, now, bypassBackoff);
-                results.Add(new JobCycleResult(job.Config, entries, null));
+                var entries = FolderJobRunner.ProcessOnce(job.Config, presetsDir, registry.LogPath, now, bypassBackoff, out var waiting);
+                results.Add(new JobCycleResult(job.Config, entries, null, Waiting: waiting));
             }
             catch (JobBusyException) { results.Add(new JobCycleResult(job.Config, Array.Empty<FolderJobEntry>(), null, Busy: true)); }
             catch (Exception ex) { results.Add(new JobCycleResult(job.Config, Array.Empty<FolderJobEntry>(), ex.Message)); }

@@ -79,8 +79,13 @@ public static class FolderJobRunner
     public const long LogRotateBytes = 2 * 1024 * 1024;
 
     /// <param name="bypassBackoff">true のとき、エラーの組の待ち時間を無視して再試行する（画面の「今すぐ実行」など、利用者の操作）。</param>
-    public static List<FolderJobEntry> ProcessOnce(FolderJobConfig cfg, string presetsDir, string logPath, DateTime? now = null, bool bypassBackoff = false)
+    public static List<FolderJobEntry> ProcessOnce(FolderJobConfig cfg, string presetsDir, string logPath, DateTime? now = null, bool bypassBackoff = false) =>
+        ProcessOnce(cfg, presetsDir, logPath, now, bypassBackoff, out _);
+
+    /// <param name="waiting">待ち時間のため今回は見送ったエラーの組の数。常駐の通知が、待っている間もエラーを覚えておくために使う。</param>
+    public static List<FolderJobEntry> ProcessOnce(FolderJobConfig cfg, string presetsDir, string logPath, DateTime? now, bool bypassBackoff, out int waiting)
     {
+        waiting = 0;
         var t = now ?? DateTime.Now;
         var done = new List<FolderJobEntry>();
         // 常駐の監視とスケジュール実行が重なっても、同じ組を二重に処理しない
@@ -100,7 +105,7 @@ public static class FolderJobRunner
         {
             var sig = Signature(a, b);
             if (seen.Contains(sig)) continue;
-            if (!bypassBackoff && errors.TryGetValue(sig, out var st) && st.NextTry > t) continue;
+            if (!bypassBackoff && errors.TryGetValue(sig, out var st) && st.NextTry > t) { waiting++; continue; }
             var outName = $"照合結果_{(string.IsNullOrEmpty(key) ? "result" : Sanitize(key))}_{t:yyyyMMdd_HHmmss}.xlsx";
             var outPath = Path.Combine(string.IsNullOrEmpty(cfg.OutputFolder) ? cfg.WatchFolder : cfg.OutputFolder, outName);
             var r = JobRunner.Run(presetsDir, cfg.PresetName, a, b, outPath, t);
@@ -124,7 +129,8 @@ public static class FolderJobRunner
             done.Add(entry);
             AppendLog(logPath, cfg.Name, entry, t);
         }
-        CompactErrorState(errPath, errors, pairSigs);
+        // 監視フォルダに届かない間（共有が一時的に切れた）は、待ち状態を消さない
+        if (Directory.Exists(cfg.WatchFolder)) CompactErrorState(errPath, errors, pairSigs);
         return done;
     }
 
@@ -132,7 +138,11 @@ public static class FolderJobRunner
 
     /// <summary>エラー状態の保存先。ジョブごとに別のファイルにして、複数のジョブが同じファイルを書き換えないようにする（同じジョブの処理は JobLock で1つだけ）。</summary>
     public static string ErrorStatePath(string logPath, string jobName) =>
-        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(logPath))!, "tally-errors-" + Sanitize(jobName) + ".tsv");
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(logPath))!, "tally-errors-" + Sanitize(jobName) + "-" + NameHash(jobName) + ".tsv");
+
+    /// <summary>名前の置き換えで別のジョブと同じファイル名にならないよう、元の名前から作る短い印を付ける。</summary>
+    private static string NameHash(string name) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..8].ToLowerInvariant();
 
     private static Dictionary<string, ErrorState> ReadErrorState(string path)
     {
@@ -153,7 +163,8 @@ public static class FolderJobRunner
         if (!File.Exists(path)) return;
         try
         {
-            var keep = errors.Where(e => currentSigs.Contains(e.Key)).ToList();
+            // いまの組に含まれるもの、または入力ファイルがそのまま残っているもの（Excel で開いている・他が掴んでいて、その回の組から外れただけ）を残す
+            var keep = errors.Where(e => currentSigs.Contains(e.Key) || StillOnDisk(e.Key)).ToList();
             var lines = SharedFile.ReadAllLines(path);
             if (lines.Length <= keep.Count) return;   // 重ね書きが無ければ、そのまま
             if (keep.Count == 0) { File.Delete(path); return; }
@@ -162,6 +173,23 @@ public static class FolderJobRunner
             File.Move(tmp, path, true);
         }
         catch (IOException) { /* 他が読んでいる間は、次回に整理する */ }
+    }
+
+    private static string FileSig(string f) { var i = new FileInfo(f); return $"{i.FullName}|{i.Length}|{i.LastWriteTimeUtc.Ticks}"; }
+
+    /// <summary>署名に含まれる2つの入力ファイルが、署名のときのまま（名前・大きさ・更新日時）残っているか。</summary>
+    private static bool StillOnDisk(string sig)
+    {
+        var parts = sig.Split("||");
+        if (parts.Length != 2) return false;
+        foreach (var part in parts)
+        {
+            var last = part.LastIndexOf('|'); var prev = last > 0 ? part.LastIndexOf('|', last - 1) : -1;
+            if (prev <= 0) return false;
+            var path = part[..prev];
+            try { if (!File.Exists(path) || FileSig(path) != part) return false; } catch (IOException) { return false; }
+        }
+        return true;
     }
 
     private static string Signature(string a, string b)

@@ -105,4 +105,47 @@ public sealed class RetryTests : IDisposable
         FolderJobRunner.ProcessOnce(ErrorJob(), P("presets"), Log, T0);
         Assert.True(File.Exists(processed)); Assert.Single(SharedFile.ReadAllLines(processed));
     }
+
+    [Fact]
+    public void 登録では別のジョブになる名前でも_状態ファイルは重ならない()
+    {
+        // JobRegistry は続いた不正文字を1つの「_」にまとめるため、「a//b」と「a__b」は別のジョブとして保存できる
+        Assert.NotEqual(FolderJobRunner.ErrorStatePath(Log, "a//b"), FolderJobRunner.ErrorStatePath(Log, "a__b"));
+        Assert.Equal(FolderJobRunner.ErrorStatePath(Log, "月次"), FolderJobRunner.ErrorStatePath(Log, "月次"));
+    }
+
+    [Fact]
+    public void 待ち時間で見送った組の数を返す()
+    {
+        var c = ErrorJob();
+        FolderJobRunner.ProcessOnce(c, P("presets"), Log, T0, false, out var w0);
+        Assert.Equal(0, w0);
+        FolderJobRunner.ProcessOnce(c, P("presets"), Log, T0.AddSeconds(30), false, out var w1);
+        Assert.Equal(1, w1);
+        FolderJobRunner.ProcessOnce(c, P("presets"), Log, T0.AddSeconds(31), true, out var w2);   // 利用者の操作は待たない
+        Assert.Equal(0, w2);
+    }
+
+    [Fact]
+    public void 監視フォルダが一時的に見えなくても_待っている組の状態は消えない()
+    {
+        var c = ErrorJob();
+        for (var i = 0; i < 3; i++) Run(c, T0.AddMinutes(i * 10));   // 待ちが 30 分の段階まで進める
+        var moved = P("in-moved"); Directory.Move(P("in"), moved);
+        Assert.Empty(Run(c, T0.AddMinutes(31)));                     // 監視フォルダが見えない回
+        Directory.Move(moved, P("in"));
+        Assert.Empty(Run(c, T0.AddMinutes(32)));                     // 戻ったあとも、まだ待ち時間の中
+        Assert.Equal(3, LogLines);
+    }
+
+    [Fact]
+    public void 他が掴んでいて組から外れた回でも_入力が変わっていなければ待ち状態は残る()
+    {
+        var c = ErrorJob();
+        for (var i = 0; i < 3; i++) Run(c, T0.AddMinutes(i * 10));
+        using (new FileStream(P("in/A_1.xlsx"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.Empty(Run(c, T0.AddMinutes(31)));                 // 使用中のファイルは組にならない
+        Assert.Empty(Run(c, T0.AddMinutes(32)));                     // 解放後も、まだ待ち時間の中（状態が消えて即再試行になっていない）
+        Assert.Equal(3, LogLines);
+    }
 }
