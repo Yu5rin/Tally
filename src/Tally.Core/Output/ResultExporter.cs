@@ -26,7 +26,8 @@ public static class ResultExporter
         _ => XLColor.NoColor,
     };
 
-    public static void Export(string path, Table a, Table b, MatchConfig cfg, MatchResult result, DateTime now)
+    public static void Export(string path, Table a, Table b, MatchConfig cfg, MatchResult result, DateTime now,
+        IReadOnlyList<History.ReviewRecord>? reviews = null)
     {
         using var wb = new XLWorkbook();
         WriteSummary(wb.AddWorksheet("サマリー"), a, b, cfg, result, now);
@@ -35,6 +36,7 @@ public static class ResultExporter
         WriteOnly(wb.AddWorksheet("Aのみ"), a, result.Rows.Where(r => r.Verdict == Verdict.AOnly).Select(r => r.RowA!.Value));
         WriteOnly(wb.AddWorksheet("Bのみ"), b, result.Rows.Where(r => r.Verdict == Verdict.BOnly).Select(r => r.RowB!.Value));
         WriteReview(wb.AddWorksheet("要確認"), result);
+        WriteReviewRecords(wb.AddWorksheet("確認記録"), reviews ?? Array.Empty<History.ReviewRecord>());
         wb.SaveAs(path);
     }
 
@@ -191,6 +193,23 @@ public static class ResultExporter
             row++;
         }
         Finish(ws, 4, row - 1);
+    }
+
+    private static void WriteReviewRecords(IXLWorksheet ws, IReadOnlyList<History.ReviewRecord> reviews)
+    {
+        string[] head = { "キー", "確認済み", "メモ", "確認者", "確認日時" };
+        for (var c = 0; c < head.Length; c++) ws.Cell(1, c + 1).Value = head[c];
+        var row = 2;
+        foreach (var r in reviews)
+        {
+            ws.Cell(row, 1).Value = r.Key;
+            ws.Cell(row, 2).Value = r.Checked ? "済" : "";
+            ws.Cell(row, 3).Value = r.Memo;
+            ws.Cell(row, 4).Value = r.Reviewer;
+            ws.Cell(row, 5).Value = r.At.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            row++;
+        }
+        Finish(ws, head.Length, row - 1);
     }
 
     /// <summary>見出し装飾・オートフィルター・ウィンドウ枠固定・列幅調整。</summary>
