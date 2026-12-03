@@ -101,7 +101,7 @@ public static class CheckRuleBuilder
             LengthRule l => new("length", H(l.Column), l.Length.ToString(CultureInfo.InvariantCulture)),
             FormatMixRule f => new("formatMix", H(f.Column), ""),
             RangeRule g when g.DateMin != null || g.DateMax != null =>
-                new("range", H(g.Column), $"{g.DateMin:yyyy/M/d}~{g.DateMax:yyyy/M/d}"),
+                new("range", H(g.Column), string.Create(CultureInfo.InvariantCulture, $"{g.DateMin:yyyy/M/d}~{g.DateMax:yyyy/M/d}")),
             RangeRule g => new("range", H(g.Column), $"{g.Min?.ToString(CultureInfo.InvariantCulture)}~{g.Max?.ToString(CultureInfo.InvariantCulture)}"),
             AllowedListRule a => new("allowed", H(a.Column), string.Join("、", a.Allowed)),
             OutlierRule o => new("outlier", H(o.Column), o.Sigma.ToString(CultureInfo.InvariantCulture)),
