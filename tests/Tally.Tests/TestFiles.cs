@@ -29,7 +29,7 @@ internal static class TestFiles
         }
         if (table != null)
         {
-            var tbl = new W.Table();
+            var tbl = new W.Table(new W.TableProperties(), new W.TableGrid(table[0].Select(_ => new W.GridColumn()).ToArray()));
             foreach (var r in table) tbl.Append(new W.TableRow(r.Select(c => new W.TableCell(Para(c)))));
             body.Append(tbl);
         }
