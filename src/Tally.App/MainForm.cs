@@ -40,6 +40,12 @@ public sealed class MainForm : Form
     private Table? _a, _b;
     /// <summary>結果を出したときの表。ファイルを読み直しても、結果・詳細・出力・マージは、結果と同じ表を使う。</summary>
     private Table? _ranA, _ranB;
+    private (DateTime, long)? _stampA, _ranStampA;   // A のファイルの更新日時と大きさ（読み込み時／照合時）
+
+    private static (DateTime, long)? Stamp(string path)
+    {
+        try { var f = new FileInfo(path); return f.Exists ? (f.LastWriteTimeUtc, f.Length) : null; } catch { return null; }
+    }
     private MatchConfig? _cfg;
     private MatchResult? _result;
     private CancellationTokenSource? _cts;
@@ -153,7 +159,7 @@ public sealed class MainForm : Form
         try
         {
             var opt = new LoadOptions { HeaderRow = (int)_headerRow.Value };
-            if (File.Exists(_pathA.Text)) { _a = TableLoader.Load(_pathA.Text, opt); Fill(_keyA, _a); }
+            if (File.Exists(_pathA.Text)) { _stampA = Stamp(_pathA.Text); _a = TableLoader.Load(_pathA.Text, opt); Fill(_keyA, _a); }
             if (File.Exists(_pathB.Text)) { _b = TableLoader.Load(_pathB.Text, opt); Fill(_keyB, _b); }
             if (_a != null && _b != null)
             {
@@ -281,7 +287,7 @@ public sealed class MainForm : Form
         if (_a == null || _b == null) return;
         _cts?.Cancel();
         _cts = new CancellationTokenSource();
-        var a = _a; var b = _b;
+        var a = _a; var b = _b; var stampA = _stampA;
         MatchConfig cfg;
         try { cfg = BuildConfig(a, b); }
         catch (Exception ex) { _summary.Text = "設定エラー: " + ex.Message; return; }
@@ -290,9 +296,13 @@ public sealed class MainForm : Form
         try
         {
             var ct = _cts.Token;
-            _result = await Task.Run(() => TableMatcher.Match(a, b, cfg, ct), ct);
-            _cfg = cfg; _ranA = a; _ranB = b;
-            SetReviewColumns(false); _reviews = null;
+            var res = await Task.Run(() => TableMatcher.Match(a, b, cfg, ct), ct);
+            if (IsDisposed) return;
+            // 入力途中のメモが、新しい結果の別のキーに書かれないよう、先に編集を取り消し、確認記録との結びつきを外す
+            _grid.CancelEdit(); _reviews = null;
+            _result = res;
+            _cfg = cfg; _ranA = a; _ranB = b; _ranStampA = stampA;
+            SetReviewColumns(false);
             _grid.RowCount = 0;
             _grid.RowCount = _result.Rows.Count;
             _grid.Invalidate();
@@ -352,7 +362,8 @@ public sealed class MainForm : Form
     {
         if (_ranA == null || _ranB == null || _cfg == null || _result == null) return;
         var selected = _grid.SelectedRows.Cast<DataGridViewRow>().Select(r => r.Index).Where(i => i >= 0 && i < _result.Rows.Count).ToHashSet();
-        using var dlg = new MergeForm(_ranA, _ranB, _cfg, _result, selected);
+        using var dlg = new MergeForm(_ranA, _ranB, _cfg, _result, selected, () =>
+            Stamp(_ranA.SourcePath) != _ranStampA ? "照合したあとに、A のファイルが変更されています。行の位置がずれるおそれがあるため、マージできません。もう一度照合してから実行してください。" : null);
         dlg.ShowDialog(this);
     }
 

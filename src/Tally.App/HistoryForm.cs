@@ -147,13 +147,15 @@ public sealed class HistoryForm : Form
     {
         if (_runs.CurrentRow is not { } cur || cur.Index < 0 || cur.Index >= _runList.Count || _store == null) return;
         var run = _runList[cur.Index];
+        var seq = ++_seq;   // 同じ履歴に戻した場合も、読み込み中の別の履歴の結果を捨てる
         if (run.Id == _loadedRun) return;
-        var seq = ++_seq; var store = _store; var path = _dbPath;
+        var store = _store; var path = _dbPath;
         try
         {
             // SQLite の接続は複数のスレッドで同時に使えないため、読み込み用に別の接続を開く
             var rows = await Task.Run(() => { using var reader = new HistoryStore(path); return reader.LoadRows(run.Id).ToList(); });
             if (IsDisposed || seq != _seq) return;   // 読み込み中に別の履歴を選んだ／画面が閉じられた
+            _rows.CancelEdit(); _reviews = null; _shown = new(); _rows.RowCount = 0;   // 入力途中のメモが、新しい履歴の行に書かれないようにする
             _allRows = rows; _loadedRun = run.Id;
             _reviews = new RunReviews(store, run.Id);
             ApplyFilter();
