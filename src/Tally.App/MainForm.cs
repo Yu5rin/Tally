@@ -258,10 +258,10 @@ public sealed class MainForm : Form
         try
         {
             var previousKeyB = _keyB.SelectedItem as string;
-            var changedA = LoadSide(_pathA.Text, rowA, sheetA, _keyA, ref _a, ref _loadedA, out var stampA);
-            if (changedA) { _stampA = stampA; _hashA = stampA != null ? FileStamp.ContentHash(FormKit.Clean(_pathA.Text)) : null; }
-            var changedB = LoadSide(_pathB.Text, rowB, sheetB, _keyB, ref _b, ref _loadedB, out var stampB);
-            if (changedB) _hashB = stampB != null ? FileStamp.ContentHash(FormKit.Clean(_pathB.Text)) : null;
+            var changedA = LoadSide(_pathA.Text, rowA, sheetA, _keyA, ref _a, ref _loadedA, out var stampA, out var hashA);
+            if (changedA) { _stampA = stampA; _hashA = hashA; }
+            var changedB = LoadSide(_pathB.Text, rowB, sheetB, _keyB, ref _b, ref _loadedB, out _, out var hashB);
+            if (changedB) _hashB = hashB;
             if (!changedA && !changedB) return;   // 何も変わっていなければ、選んだキーも結果も、そのままにする
             _run.Enabled = false; _export.Enabled = false; _merge.Enabled = false;
             if (_a != null && _b != null)
@@ -290,10 +290,10 @@ public sealed class MainForm : Form
     }
 
     /// <summary>片側のファイルを読み込む。パス・見出し行・シート・更新日時が前回と同じなら読み直さない。読み込めなかったときは、前の表を残さない。戻り値は、状態が変わったか。</summary>
-    private static bool LoadSide(string text, int headerRow, string? sheet, ComboBox key, ref Table? table, ref (string Path, int HeaderRow, string? Sheet, FileStamp? Stamp)? loaded, out FileStamp? stamp)
+    private static bool LoadSide(string text, int headerRow, string? sheet, ComboBox key, ref Table? table, ref (string Path, int HeaderRow, string? Sheet, FileStamp? Stamp)? loaded, out FileStamp? stamp, out string? hash)
     {
         var path = FormKit.Clean(text);
-        stamp = null;
+        stamp = null; hash = null;
         if (path.Length == 0 || !File.Exists(path))
         {
             var had = table != null;
@@ -303,6 +303,7 @@ public sealed class MainForm : Form
         stamp = FileStamp.Of(path);
         var sig = (Path.GetFullPath(path), headerRow, sheet, stamp);
         if (table != null && loaded == sig) return false;
+        hash = FileStamp.ContentHash(path);   // 読み込む前に取る（読み込み中に書き換えられても、記録は古い中身のままなので、次の照合の前に気づける）
         var previousKey = key.SelectedItem as string;
         table = null; loaded = null;   // 読み込みに失敗したときに、前の表が残らないようにする
         table = TableLoader.Load(path, new LoadOptions { HeaderRow = headerRow, SheetName = sheet });
@@ -438,7 +439,7 @@ public sealed class MainForm : Form
         TryLoad();   // 照合の前に、ファイルが変わっていれば読み直す（A を直したあとの「もう一度照合」で古い内容を使わない）
         if (_a == null || _b == null) return;
         _cts?.Cancel();
-        _cts = new CancellationTokenSource();
+        var mine = _cts = new CancellationTokenSource();   // この回の取り消し用。前の回の後始末が、この回の表示を壊さないよう、この回かどうかを見分けに使う
         var a = _a; var b = _b; var stampA = _stampA; var hashA = _hashA;
         MatchConfig cfg;
         try { cfg = BuildConfig(a, b); }
@@ -463,9 +464,9 @@ public sealed class MainForm : Form
         });
         try
         {
-            var ct = _cts.Token;
+            var ct = mine.Token;
             var res = await Task.Run(() => TableMatcher.Match(a, b, cfg, ct, progress), ct);
-            if (IsDisposed) return;
+            if (IsDisposed || !ReferenceEquals(_cts, mine)) return;   // 待っている間に別の回が始まっていたら、この回の結果は使わない
             _progress.Visible = false; _cancelRun.Visible = false;   // 照合は終わった。履歴の保存は、取り消しの対象にしない
             // 入力途中のメモが、新しい結果の別のキーに書かれないよう、先に編集を取り消し、確認記録との結びつきを外す
             _grid.CancelEdit(); _reviews = null;
@@ -481,15 +482,16 @@ public sealed class MainForm : Form
         }
         catch (OperationCanceledException)
         {
-            if (!IsDisposed) _summary.Text = "照合をキャンセルしました。前の結果（あれば）はそのまま残っています。";
+            if (!IsDisposed && ReferenceEquals(_cts, mine)) _summary.Text = "照合をキャンセルしました。前の結果（あれば）はそのまま残っています。";
         }
         catch (Exception ex)
         {
-            _summary.Text = "照合に失敗: " + ex.Message;
+            if (ReferenceEquals(_cts, mine)) _summary.Text = "照合に失敗: " + ex.Message;
         }
         finally
         {
-            if (!IsDisposed) { _run.Enabled = true; _progress.Visible = false; _cancelRun.Visible = false; }
+            // 別の回が始まっていれば、その回の進み具合・キャンセルの表示を触らない
+            if (!IsDisposed && ReferenceEquals(_cts, mine)) { _run.Enabled = true; _progress.Visible = false; _cancelRun.Visible = false; }
         }
     }
 

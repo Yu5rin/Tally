@@ -111,3 +111,43 @@ public sealed class V071Tests : IDisposable
         public void Report(int v) { Count++; if (Count == _at) _cts.Cancel(); }
     }
 }
+
+public sealed class V071RuleTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("tally071r").FullName;
+    public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
+    private string P(string n) => Path.Combine(_dir, n);
+
+    private static int[] Cols(string spec, params string[] headers) => ((DuplicateRule)CheckRuleBuilder.Build(new CheckRuleSpec("duplicate", spec, ""), headers)).Columns.ToArray();
+
+    [Fact]
+    public void 最長一致で行き止まったら_戻って別の分け方を試す()
+    {
+        // 「A、B」を先に取ると「C」が残って分けられない。「A」と「B、C」なら分けられる
+        var h = new[] { "A", "A、B", "B、C" };
+        Assert.Equal(new[] { 0, 2 }, Cols("A、B、C", h));
+        Assert.Equal(new[] { 1 }, Cols("A、B", h));
+        Assert.Equal(new[] { 0, 2 }, Cols("A、B、C", h));
+    }
+
+    [Fact]
+    public void 保存すると別の列に読み取られる指定は_保存を断る()
+    {
+        var h = new[] { "数量", "数量、個", "個" };
+        var rules = new List<CheckRule> { new DuplicateRule { Columns = new List<int> { 0, 2 } } };   // 数量 + 個。「数量、個」と書くと、1列（数量、個）に読まれてしまう
+        var ex = Assert.Throws<FormatException>(() => CheckRuleBuilder.Save(P("r.json"), rules, h));
+        Assert.Contains("別の列", ex.Message);
+        Assert.False(File.Exists(P("r.json")));
+    }
+
+    [Fact]
+    public void 紛らわしくない指定は_保存して読み込むと同じ列に戻る()
+    {
+        var h = new[] { "品番", "数量、個", "備考" };
+        var rules = new List<CheckRule> { new DuplicateRule { Columns = new List<int> { 0, 1 } }, new RequiredRule { Columns = new List<int> { 1 } } };
+        CheckRuleBuilder.Save(P("r.json"), rules, h);
+        var back = CheckRuleBuilder.Load(P("r.json"), h);
+        Assert.Equal(new[] { 0, 1 }, ((DuplicateRule)back.Rules[0]).Columns.ToArray());
+        Assert.Equal(new[] { 1 }, ((RequiredRule)back.Rules[1]).Columns.ToArray());
+    }
+}

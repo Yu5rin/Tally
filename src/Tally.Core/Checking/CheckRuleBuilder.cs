@@ -28,33 +28,36 @@ public static class CheckRuleBuilder
 
     private static readonly char[] ColumnSeparators = { '、', ',', '，' };
 
-    /// <summary>列の指定を、見出し名に分ける。見出し自体に「、」「,」を含む列も、見出しと一致する最長のものを先に取るので、複数列の指定に混ぜても分け間違えない。</summary>
+    /// <summary>列の指定を、見出し名に分ける。見出し自体に「、」「,」を含む列も扱えるよう、すべての語が見出しと一致する分け方を、長い見出しから順に試す
+    /// （行き止まったら戻って別の分け方を試す）。そういう分け方が無いときは、区切りで分けた語を返し、呼び出し側が「見つかりません」と知らせる。</summary>
     internal static List<string> SplitColumns(string columns, IReadOnlyList<string> headers)
     {
-        var list = new List<string>();
         var s = columns.Trim();
         bool IsGap(char c) => ColumnSeparators.Contains(c) || char.IsWhiteSpace(c);
-        var pos = 0;
-        while (pos < s.Length)
+        int SkipGaps(int i) { while (i < s.Length && IsGap(s[i])) i++; return i; }
+        var failed = new HashSet<int>();   // ここから先は分けられないと分かった位置（同じ所を何度も試さない）
+
+        List<string>? Try(int pos)
         {
-            while (pos < s.Length && IsGap(s[pos])) pos++;
-            if (pos >= s.Length) break;
-            string? best = null;
-            foreach (var h in headers)
+            pos = SkipGaps(pos);
+            if (pos >= s.Length) return new List<string>();
+            if (failed.Contains(pos)) return null;
+            foreach (var h in headers.Where(h => h.Length > 0 && pos + h.Length <= s.Length).Distinct().OrderByDescending(h => h.Length))
             {
-                if (h.Length == 0 || (best != null && h.Length <= best.Length) || pos + h.Length > s.Length) continue;
                 if (string.CompareOrdinal(s, pos, h, 0, h.Length) != 0) continue;
                 var end = pos + h.Length;
-                if (end == s.Length || IsGap(s[end])) best = h;   // 見出しの途中で切れた一致（別の見出しの前半）は取らない
+                if (end < s.Length && !IsGap(s[end])) continue;   // 見出しの途中で切れた一致は取らない
+                var rest = Try(end);
+                if (rest != null) { rest.Insert(0, h); return rest; }
             }
-            if (best != null) { list.Add(best); pos += best.Length; continue; }
-            var next = s.IndexOfAny(ColumnSeparators, pos);
-            if (next < 0) next = s.Length;
-            var token = s[pos..next].Trim();
-            if (token.Length > 0) list.Add(token);
-            pos = Math.Max(next, pos + 1);
+            failed.Add(pos);
+            return null;
         }
-        return list;
+
+        var exact = Try(0);
+        if (exact != null) return exact;
+        // 全部が見出しとして分けられないとき（見つからない列がある）: 区切りで分けた語を返し、見つからない列名を知らせる
+        return s.Split(ColumnSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
     }
 
     private static int[] Resolve(string columns, IReadOnlyList<string> headers, bool multi)
@@ -150,10 +153,20 @@ public static class CheckRuleBuilder
         public List<CheckRuleSpec> Rules { get; set; } = new();
     }
 
+    private static IReadOnlyList<int>? ColumnsOf(CheckRule r) => r switch { DuplicateRule d => d.Columns, RequiredRule q => q.Columns, _ => null };
+
     /// <summary>ルールを、見出し名で保存する。</summary>
     public static void Save(string path, IReadOnlyList<CheckRule> rules, IReadOnlyList<string> headers)
     {
         var file = new RuleFile { Rules = rules.Select(r => Describe(r, headers)).ToList() };
+        // 複数の列は「、」でつないで保存するので、見出し自体に「、」「,」を含む列があると、読み込みで別の列に分かれることがある。保存の前に、同じ列に戻るか確かめる
+        for (var i = 0; i < rules.Count; i++)
+        {
+            if (ColumnsOf(rules[i]) is not { } cols) continue;
+            var back = Resolve(file.Rules[i].Columns, headers, true);
+            if (!back.SequenceEqual(cols))
+                throw new FormatException($"列「{file.Rules[i].Columns}」は、見出しに「、」や「,」を含む列があるため、保存すると別の列に読み取られるおそれがあります。見出しを直してから保存してください。");
+        }
         File.WriteAllText(path, JsonSerializer.Serialize(file, Json));
     }
 
