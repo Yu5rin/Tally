@@ -26,14 +26,42 @@ public static class CheckRuleBuilder
 
     public static string Label(string type) => Types.FirstOrDefault(t => t.Type == type)?.Label ?? type;
 
+    private static readonly char[] ColumnSeparators = { '、', ',', '，' };
+
+    /// <summary>列の指定を、見出し名に分ける。見出し自体に「、」「,」を含む列も、見出しと一致する最長のものを先に取るので、複数列の指定に混ぜても分け間違えない。</summary>
+    internal static List<string> SplitColumns(string columns, IReadOnlyList<string> headers)
+    {
+        var list = new List<string>();
+        var s = columns.Trim();
+        bool IsGap(char c) => ColumnSeparators.Contains(c) || char.IsWhiteSpace(c);
+        var pos = 0;
+        while (pos < s.Length)
+        {
+            while (pos < s.Length && IsGap(s[pos])) pos++;
+            if (pos >= s.Length) break;
+            string? best = null;
+            foreach (var h in headers)
+            {
+                if (h.Length == 0 || (best != null && h.Length <= best.Length) || pos + h.Length > s.Length) continue;
+                if (string.CompareOrdinal(s, pos, h, 0, h.Length) != 0) continue;
+                var end = pos + h.Length;
+                if (end == s.Length || IsGap(s[end])) best = h;   // 見出しの途中で切れた一致（別の見出しの前半）は取らない
+            }
+            if (best != null) { list.Add(best); pos += best.Length; continue; }
+            var next = s.IndexOfAny(ColumnSeparators, pos);
+            if (next < 0) next = s.Length;
+            var token = s[pos..next].Trim();
+            if (token.Length > 0) list.Add(token);
+            pos = Math.Max(next, pos + 1);
+        }
+        return list;
+    }
+
     private static int[] Resolve(string columns, IReadOnlyList<string> headers, bool multi)
     {
-        // 見出し自体に「,」「、」を含む列は、全体が見出しと一致するかを先に見る
-        var whole = columns.Trim();
-        if (headers.Contains(whole)) return new[] { headers.ToList().IndexOf(whole) };
-        var names = columns.Split(new[] { '、', ',', '，' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (names.Length == 0) throw new FormatException("列を指定してください。");
-        if (!multi && names.Length > 1) throw new FormatException("この種類は列を1つだけ指定してください。");
+        var names = SplitColumns(columns, headers);
+        if (names.Count == 0) throw new FormatException("列を指定してください。");
+        if (!multi && names.Count > 1) throw new FormatException("この種類は列を1つだけ指定してください。");
         return names.Select(n =>
         {
             var i = headers.ToList().IndexOf(n);
