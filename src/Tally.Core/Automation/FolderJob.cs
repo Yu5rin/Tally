@@ -16,7 +16,7 @@ public sealed class FolderJobConfig
     public string OutputFolder { get; set; } = "";
     /// <summary>処理済みの入力ファイルの移動先。空なら移動せず、処理した組をログ横の「.processed」ファイルに記録して再処理しない。</summary>
     public string ProcessedFolder { get; set; } = "";
-    /// <summary>無効にしたジョブは、常駐の監視でも処理しない（コマンドラインで直接指定したときは実行する）。</summary>
+    /// <summary>無効にしたジョブは、常駐の監視・スケジュール実行（tally-cli /job）で処理しない（/force を付けると実行する）。画面の「今すぐ実行」は実行する。</summary>
     public bool Enabled { get; set; } = true;
     /// <summary>完了通知を出す条件。</summary>
     [JsonConverter(typeof(JsonStringEnumConverter))]
