@@ -1,0 +1,44 @@
+name: release
+
+# タグ v* の push で、Windows版をビルドして「下書き」リリースを作る。公開は手で行う。
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: テスト
+        run: dotnet test tests/Tally.Tests
+      - name: 発行と zip 作成
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $ver = $tag.TrimStart('v')
+          $out = "dist/Tally-$tag"
+          dotnet publish src/Tally.App -c Release -r win-x64 --self-contained true -p:Version=$ver -o $out
+          dotnet publish src/Tally.Cli -c Release -r win-x64 --self-contained true -p:Version=$ver -o "$out/cli"
+          Compress-Archive -Path "$out/*" -DestinationPath "dist/Tally-$tag-win-x64.zip"
+      - name: リリース本文と下書き作成
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $zip = "dist/Tally-$tag-win-x64.zip"
+          $f = Get-Item $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          $mb = [math]::Round($f.Length / 1MB, 1)
+          $notesFile = ".github/release-notes/$tag.md"
+          $notes = if (Test-Path $notesFile) { Get-Content $notesFile -Raw -Encoding UTF8 } else { "（変更点は未記入です）" }
+          $body = "## 変更点`n`n$notes`n`n## ダウンロード`n`n| ファイル | サイズ | SHA256 |`n|---|---|---|`n| $($f.Name) | $mb MB | $hash |`n`n使い方と更新方法は [README](https://github.com/${{ github.repository }}#readme) を参照してください。`n"
+          Set-Content -Path release-body.md -Value $body -Encoding UTF8
+          gh release create $tag $zip --draft --title $tag --notes-file release-body.md
