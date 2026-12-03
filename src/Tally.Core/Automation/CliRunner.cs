@@ -51,9 +51,23 @@ public static class CliRunner
         var o = Parse(args);
         if (o.ContainsKey("help") || o.ContainsKey("?") || args.Length == 0)
         {
-            output.WriteLine("使い方: tally-cli /preset 名前 /a Aファイル /b Bファイル /out 出力.xlsx [/presets プリセットのフォルダ]");
+            output.WriteLine("使い方: tally-cli /job ジョブ設定.json  または  tally-cli /preset 名前 /a Aファイル /b Bファイル /out 出力.xlsx [/presets プリセットのフォルダ]");
             output.WriteLine("終了コード: 0=全件一致, 1=差異あり, 2=エラー");
             return args.Length == 0 ? JobRunner.ExitError : JobRunner.ExitOk;
+        }
+        if (o.TryGetValue("job", out var jobFile) && jobFile != "")
+        {
+            try
+            {
+                var cfg = FolderJobConfig.Load(jobFile);
+                var presetsDir = o.GetValueOrDefault("presets") ?? defaultPresetsDir;
+                var log = o.GetValueOrDefault("log") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(jobFile))!, "tally-log.tsv");
+                var done = FolderJobRunner.ProcessOnce(cfg, presetsDir, log);
+                foreach (var d in done) output.WriteLine($"{d.Key}: {d.Result.Message}");
+                if (done.Count == 0) output.WriteLine("処理対象の組はありません。");
+                return done.Count == 0 ? JobRunner.ExitOk : done.Max(d => d.Result.ExitCode);
+            }
+            catch (Exception ex) { error.WriteLine("エラー: " + ex.Message); return JobRunner.ExitError; }
         }
         var missing = new[] { "preset", "a", "b", "out" }.Where(k => !o.ContainsKey(k)).ToList();
         if (missing.Count > 0) { error.WriteLine("必須の指定がありません: " + string.Join(" ", missing.Select(m => "/" + m))); return JobRunner.ExitError; }
